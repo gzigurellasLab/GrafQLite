@@ -140,6 +140,9 @@ func Open(config Config) (*Node, error) {
 	}
 	self.Address, self.ClusterAddress, self.RaftAddress = config.BoltAddress, config.ClusterAddress, config.RaftAddress
 	self.RoutingAddress, self.Version = config.RoutingAddress, config.Version
+	if err := importStandalone(config.Root, current, self); err != nil {
+		return nil, err
+	}
 	manager, err := db.OpenClusterManager(config.Root, current.Server)
 	if err != nil {
 		return nil, err
