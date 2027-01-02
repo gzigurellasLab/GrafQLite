@@ -9,6 +9,7 @@
 //	gql backup <source.db|source.gqlite> <dest.db|dest.gqlite|dest.gqlb> create a checkpointed backup copy
 //	gql restore <backup.gqlb|backup.gqlite> <file.db|file.gqlite> restore and validate a backup
 //	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite> convert storage format
+//	gql copy <source> <copy.gqlite|copy.gqlb> copy a part of a database
 //	gql import full <file.gqlite> --nodes=... make a database from CSV files
 //	gql import incremental <file.gqlite> --nodes=... change a database with CSV files
 //	gql mcp   <file.db>              serve the MCP protocol over stdio
@@ -112,6 +113,7 @@ var commands = map[string]func(args []string){
 	"backup":               cmdBackup,
 	"restore":              cmdRestore,
 	"convert":              cmdConvert,
+	"copy":                 cmdCopy,
 	"import":               cmdImport,
 	"mcp":                  cmdMCP,
 	"memory-mcp":           cmdMemoryMCP,
@@ -149,6 +151,14 @@ const usageText = `usage:
 	gql backup --from <bolt://server:port> --to-path <directory> [--user USER --password PASS] [<database>...]
 	gql restore <backup.gqlb|backup.gqlite> <file.db|file.gqlite>
 	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite>
+	gql copy <source> <copy.gqlite|copy.gqlb> [--copy-schema] [--to-path-schema DIR] [--compact-node-store]
+	         [--copy-only-nodes-with-labels LABEL[,LABEL]... | --ignore-nodes-with-labels LABEL[,LABEL]...]
+	         [--copy-only-relationships-with-types TYPE[,TYPE]... | --ignore-relationships-with-types TYPE[,TYPE]...]
+	         [--skip-labels LABEL[,LABEL]...] [--skip-properties KEY[,KEY]...]
+	         [--copy-only-node-properties LABEL.KEY[,LABEL.KEY]... | --skip-node-properties LABEL.KEY[,LABEL.KEY]...]
+	         [--copy-only-relationship-properties TYPE.KEY[,TYPE.KEY]... | --skip-relationship-properties TYPE.KEY[,TYPE.KEY]...]
+	         [--from-path-data DIR] [--to-path-data DIR]
+	                         copy a part of a database, or make its file smaller
 	gql import full <file.gqlite> [--nodes [LABEL[:LABEL]...=]FILE[,FILE]...]...
 	                [--relationships [TYPE=]FILE[,FILE]...]...
 	                [--delimiter CHAR] [--array-delimiter CHAR] [--vector-delimiter CHAR]
@@ -161,7 +171,7 @@ const usageText = `usage:
 	                [--additional-config FILE] [--expand-commands] [@ARGUMENTS-FILE]
 	gql import incremental <file.gqlite> [options of import full] [--update-all-matching-relationships] [--force]
 	                [--stage all|prepare|build|merge]
-	                         make a database from CSV files
+	                         change a database with CSV files
 	gql mcp   <file.db>
 	gql memory-mcp             serve curated GrafQLite memory tools over Bolt (env-configured)
 	gql serve <file.db> [--listen ADDR] [--port N | -p N] [--user USER --password PASS]

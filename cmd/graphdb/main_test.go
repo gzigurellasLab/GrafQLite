@@ -422,7 +422,9 @@ func TestCommandsAreDocumented(t *testing.T) {
 	for _, flag := range append(slices.Collect(maps.Keys(new(serveOptions).flags())), "--expand-commands", "--web", "--params", "--params-file", "--from", "--to-path",
 		"--nodes", "--relationships", "--delimiter", "--array-delimiter", "--vector-delimiter", "--quote", "--id-type", "--trim-strings", "--ignore-empty-strings",
 		"--ignore-extra-columns", "--legacy-style-quoting", "--multiline-fields", "--auto-skip-subsequent-headers", "--overwrite-destination",
-		"--skip-duplicate-nodes", "--skip-bad-relationships", "--bad-tolerance", "--report-file", "--skip-bad-entries-logging", "--path-pattern-style", "--schema", "--dry-run", "--additional-config", "--update-all-matching-relationships", "--force", "--stage", "--require-password-change") {
+		"--skip-duplicate-nodes", "--skip-bad-relationships", "--bad-tolerance", "--report-file", "--skip-bad-entries-logging", "--path-pattern-style", "--schema", "--dry-run", "--additional-config", "--update-all-matching-relationships", "--force", "--stage", "--require-password-change",
+		"--copy-schema", "--to-path-schema", "--compact-node-store", "--copy-only-nodes-with-labels", "--ignore-nodes-with-labels", "--copy-only-relationships-with-types", "--ignore-relationships-with-types",
+		"--skip-labels", "--skip-properties", "--copy-only-node-properties", "--skip-node-properties", "--copy-only-relationship-properties", "--skip-relationship-properties", "--from-path-data", "--to-path-data") {
 		names = append(names, flag)
 		if !regexp.MustCompile(`[ \[]` + flag + `[ \]]`).MatchString(usageText) {
 			t.Errorf("the usage has no %s", flag)
