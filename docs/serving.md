@@ -296,7 +296,7 @@ gql serve ./people.gqlite --setting db.transaction.timeout=30s \
 | --- | --- | --- |
 | `db.transaction.timeout` | `0s` | how long a transaction may take if the client gives no limit |
 | `db.transaction.concurrent.maximum` | `1000` | how many transactions of a database can be open at once, 0 for any number |
-| `db.tx_log.rotation.retention_policy` | `2 days 2G` | which changes `db.cdc.query` can still return, for databases with `txLogEnrichment`. Checkpoints remove older ones, but never the last transaction. Other forms are `keep_all`, `keep_none`, `500M size`, `100k txs`, and `12 hours` |
+| `db.tx_log.rotation.retention_policy` | `2 days 2G` | which [changes](captured-changes.md) `db.cdc.query` can still return, for databases with `txLogEnrichment`. Checkpoints remove older ones, but never the last transaction. Other forms are `keep_all`, `keep_none`, `500M size`, `100k txs`, and `12 hours` |
 | `db.tx_log.rotation.size` | `256MiB` | the space that one of the `files` of this policy stands for |
 | `dbms.max_databases` | `100` | how many databases `serve-root` can have, with `system` and the stopped ones |
 | `server.cypher.debugger.enabled` | `false` | whether the procedures `debug.*` exist. `debug.trace` returns the rows between the operators of a read query, and a debug session pauses queries of other connections; `CALL debug.help()` explains it |

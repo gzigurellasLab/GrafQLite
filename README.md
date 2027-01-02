@@ -79,6 +79,8 @@ configuration and the available tools.
 - [Serving and web editor](docs/serving.md): Bolt, browser access,
   authentication, TLS, and database catalogs.
 - [Metrics](docs/metrics.md): how the server is doing, for Prometheus and Graphite.
+- [Captured changes](docs/captured-changes.md): how other programs can follow what
+  changes in a database.
 - [Running a cluster](docs/clustering.md): several servers with copies of the
   same databases.
 - [MCP integration](docs/integrations/mcp.md): stdio setup and client

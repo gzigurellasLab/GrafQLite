@@ -10,7 +10,7 @@ deeper operational and verification detail.
 For user-facing workflows, start with the [getting started
 guide](getting-started.md). The focused [CLI reference](cli.md),
 [serving and web editor guide](serving.md), [guide for clusters](clustering.md),
-[metrics for monitoring](metrics.md),
+[metrics for monitoring](metrics.md), [captured changes](captured-changes.md),
 [HTTP API](http-api.md), [MCP integration guide](integrations/mcp.md),
 and [Go SDK guide](sdk.md) cover the main ways to use GrafQLite without reading
 the developer contracts first.
