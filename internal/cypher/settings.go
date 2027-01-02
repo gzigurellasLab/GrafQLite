@@ -31,6 +31,7 @@ type validValues struct {
 }
 
 const (
+	attributeSetting        = "dbms.security.abac.authorization_providers"
 	authEnabledSetting      = "dbms.security.auth_enabled"
 	batchStrategySetting    = "dbms.cypher.transactions.default_subquery_batch_strategy"
 	legacyQuotesSetting     = "db.import.csv.legacy_quote_escaping"
@@ -227,6 +228,8 @@ var generalSettings = []setting{
 		description: "How the host names of the storage of Azure end."},
 	{name: otherRegionsSetting, value: "false", valid: aBoolean, used: true,
 		description: "Whether LOAD CSV also reads buckets of Amazon S3 in another region than the configured one."},
+	{name: attributeSetting, valid: someTexts, used: true,
+		description: "Whose attributes of users auth rules and property rules can read: native for the tags of users. Without one, the server does not evaluate auth rules."},
 	{name: lockTimeSetting, value: "5s", valid: aDuration("0s", 0), used: true,
 		description: "How long a user cannot log in after too many wrong passwords in a row."},
 	{name: maxFailedSetting, value: "3", valid: anInteger("0", 0), used: true,
@@ -382,6 +385,9 @@ func integerSetting(name string) int {
 	number, _ := strconv.Atoi(settingNamed(name).current())
 	return number
 }
+
+// AttributeProviders returns whose attributes of users rules can read.
+func AttributeProviders() []string { return namesIn(settingNamed(attributeSetting).current()) }
 
 // LoginLimit returns how many wrong passwords in a row lock a user, or 0 if
 // none do, and for how long.

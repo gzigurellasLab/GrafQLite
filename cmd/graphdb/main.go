@@ -400,6 +400,9 @@ func cmdServe(args []string) {
 	} else {
 		srv = boltserver.NewServer(d, serverVersion)
 	}
+	if err := srv.ConfigureABACAuthorizationProviders(cypher.AttributeProviders()...); err != nil {
+		fatal(err)
+	}
 	ln, err := options.openListener(srv)
 	if err != nil {
 		fatal(err)
@@ -478,6 +481,9 @@ func cmdServeRoot(args []string) {
 		srv = boltserver.NewServerWithManagerUsers(m, serverVersion, users)
 	} else {
 		srv = boltserver.NewServerWithManager(m, serverVersion)
+	}
+	if err := srv.ConfigureABACAuthorizationProviders(cypher.AttributeProviders()...); err != nil {
+		fatal(err)
 	}
 	ln, err := options.openListener(srv)
 	if err != nil {

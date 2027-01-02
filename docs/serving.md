@@ -109,6 +109,15 @@ certificate too, which one in the directory `trusted` has signed. The directory
 The web editor has write access and does not add authentication, so keep it on
 loopback or place it behind an appropriately secured network boundary.
 
+### Rules about users
+
+Auth rules give roles to users with certain tags, and property rules can compare
+properties with the tags. The server evaluates the tags only with this setting:
+
+```sh
+--setting dbms.security.abac.authorization_providers=native
+```
+
 ## Files for LOAD CSV
 
 Without further options, `LOAD CSV` can read every file that the server process
