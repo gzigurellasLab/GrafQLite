@@ -1474,7 +1474,9 @@ func prepareRemoteSubquery(source string, params cypher.Params, input map[string
 		query = "WITH " + strings.Join(bindings, ", ") + "\n" + query
 		params = remoteInput
 	}
-	return query, params, nil
+	// The other server does not see the version of the whole query.
+	version, _ := params[cypher.CypherVersionParam].(string)
+	return remoteQueryLanguage(query, version), params, nil
 }
 
 func (m *Manager) executeRemoteTransactionalBatch(name, source string, params cypher.Params, inputs []map[string]any) ([]cypher.TransactionSubqueryRow, error) {
