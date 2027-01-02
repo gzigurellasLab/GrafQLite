@@ -1,15 +1,19 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/bulkimport"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
 // cmdImport makes or changes a database with CSV files. Its options are those of
@@ -29,6 +33,9 @@ func cmdImport(args []string) {
 	path, options, err := importOptions(args[0], args[1:])
 	if err != nil {
 		fatal(err)
+	}
+	if options.BackupFolder != "" && !options.DryRun {
+		run = importIntoBackup(&path)
 	}
 	counts, err := run(path, options)
 	if err != nil {
@@ -57,6 +64,33 @@ func cmdImport(args []string) {
 		fmt.Printf(", see %s", options.ReportFile)
 	}
 	fmt.Println()
+}
+
+// importIntoBackup returns the function that makes a database and leaves only an
+// archive of it, whose name path gets.
+func importIntoBackup(path *string) func(string, bulkimport.Options) (bulkimport.Counts, error) {
+	return func(target string, options bulkimport.Options) (bulkimport.Counts, error) {
+		folder, err := openBackupFolder(options.BackupFolder)
+		if err != nil {
+			return bulkimport.Counts{}, err
+		}
+		workplace, err := folder.workplace(options.TemporaryStorage)
+		if err != nil {
+			return bulkimport.Counts{}, err
+		}
+		defer os.RemoveAll(workplace) //nolint:errcheck
+		file, part := filepath.Join(workplace, filepath.Base(target)), filepath.Join(workplace, "archive")
+		counts, err := bulkimport.Full(file, options)
+		if err != nil {
+			return counts, err
+		}
+		name := strings.TrimSuffix(filepath.Base(target), ".gqlite")
+		if err := db.WriteArchive(file, name, part, options.CompressBackup); err != nil {
+			return counts, err
+		}
+		*path, err = folder.add(context.Background(), part, name)
+		return counts, err
+	}
 }
 
 // importFlags returns the options of gql import.
@@ -98,6 +132,9 @@ func importFlags(mode string, o *bulkimport.Options, settings *serveOptions) *fl
 	flags.BoolVar(&o.SkipRepeatedHeaders, "auto-skip-subsequent-headers", false, "")
 	if mode == "full" {
 		flags.BoolVar(&o.OverwriteDestination, "overwrite-destination", false, "")
+		flags.String("target-format", "database", "")
+		flags.StringVar(&o.BackupFolder, "target-location", "", "")
+		flags.BoolVar(&o.CompressBackup, "compress", false, "")
 	} else {
 		flags.BoolVar(&o.UpdateAllMatching, "update-all-matching-relationships", false, "")
 		flags.Bool("force", false, "") // the import changes all or nothing
@@ -120,11 +157,12 @@ func importFlags(mode string, o *bulkimport.Options, settings *serveOptions) *fl
 	flags.Func("input-encoding", "", o.SetEncoding)
 	flags.StringVar(&settings.configFile, "additional-config", "", "")
 	flags.BoolVar(&settings.expandCommands, "expand-commands", false, "")
+	flags.StringVar(&o.TemporaryStorage, "temp-path", "", "")
 	// These say how Neo4j shall do its work.
 	for _, name := range []string{"normalize-types", "strict", "verbose", "profile"} {
 		flags.Bool(name, false, "")
 	}
-	for _, name := range []string{"threads", "read-buffer-size", "max-off-heap-memory", "high-parallel-io", "format", "temp-path", "profile-results-path"} {
+	for _, name := range []string{"threads", "read-buffer-size", "max-off-heap-memory", "high-parallel-io", "format", "profile-results-path"} {
 		flags.String(name, "", "")
 	}
 	return flags
@@ -143,6 +181,19 @@ func importOptions(mode string, args []string) (path string, options bulkimport.
 	}
 	if len(paths) != 1 {
 		return "", options, fmt.Errorf("gql import %s needs one file for the database, not %d", mode, len(paths))
+	}
+	intoBackup := false
+	if format := flags.Lookup("target-format"); format != nil {
+		intoBackup = strings.EqualFold(format.Value.String(), "backup")
+		if !intoBackup && !strings.EqualFold(format.Value.String(), "database") {
+			return "", options, errors.New("--target-format: the format is database or backup")
+		}
+	}
+	switch {
+	case intoBackup && options.BackupFolder == "":
+		return "", options, errors.New("--target-format=backup needs --target-location, the directory for the archive")
+	case !intoBackup && options.BackupFolder != "":
+		return "", options, errors.New("--target-location is only with --target-format=backup")
 	}
 	if settings.configFile != "" {
 		err = settings.readConfigFile()

@@ -157,6 +157,10 @@ A field without text gives no property, and `""` gives an empty text.
 | `--multiline-fields` | accept fields in quotes with more than one line; with a value such as `=people.csv,films.csv`, only in these files |
 | `--auto-skip-subsequent-headers` | leave out the header if a later file repeats it |
 | `--overwrite-destination` | replace the database, which nobody may use at that time |
+| `--target-format FORMAT` | `database`, or `backup` for an archive [in place of the database](#importing-into-an-archive); `database` unless given |
+| `--target-location DIR` | the directory for this archive, or a folder in cloud storage |
+| `--compress` | compress this archive |
+| `--temp-path DIR` | where an archive for cloud storage is made; the directory of the system unless given |
 | `--schema FILE` | a file with commands for [indexes and constraints](#indexes-and-constraints-of-an-import) |
 | `--dry-run` | read all files and write nothing |
 | `--additional-config FILE` | a file with settings, such as `neo4j.conf`, for the default time zone and cloud storage; with `--expand-commands`, its commands run |
@@ -187,8 +191,8 @@ A file can be compressed with gzip or be a zip archive with one file. It can als
 and can have quotes around them. `#` starts a comment.
 
 A character can also be `TAB`, `\t`, `\` with its decimal number, or `U+` with its
-hexadecimal number. Options of Neo4j about threads, memory, profiling, temporary
-files, and the format of the database have no effect.
+hexadecimal number. Options of Neo4j about threads, memory, profiling, and the
+format of the database have no effect.
 
 Any other mistake in a file ends the import, and the error has the line. The
 database is there only once all of it is written. The import needs memory for
@@ -253,6 +257,19 @@ commands, but does not check the data with them.
 A server makes a database from this file with `CREATE DATABASE films OPTIONS
 {seedURI: 'file:///imports/films.gqlite'}`.
 
+### Importing into an archive
+
+With `--target-format=backup`, the import writes an archive that servers can make a
+database from. There is no other file afterwards. The archive gets its name from the
+database and the time.
+
+```sh
+gql import full films.gqlite --nodes=Movie=movies.csv --target-format=backup --target-location=s3://bucket/backups
+```
+
+`gql restore` makes a file of it, and `CREATE DATABASE films OPTIONS {seedURI:
+'s3://bucket/backups/…'}` a database of a server.
+
 ### Changing a database with CSV files
 
 `gql import incremental` adds data to a database, and changes or deletes what is
@@ -290,7 +307,7 @@ An update keeps the properties without text in the line. `DELETE` also deletes t
 relationships of a node.
 
 The command has the options of `gql import full`, except for
-`--overwrite-destination`, and these:
+`--overwrite-destination` and those for an archive, and these:
 
 | Option | Meaning |
 | --- | --- |
