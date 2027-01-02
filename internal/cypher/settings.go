@@ -53,6 +53,7 @@ const (
 	databasesSetting        = "dbms.max_databases"
 	exhaustiveSetting       = "dbms.cypher.forbid_exhaustive_shortestpath"
 	sameEndsSetting         = "dbms.cypher.forbid_shortestpath_common_nodes"
+	lenientCreateSetting    = "dbms.cypher.lenient_create_relationship"
 	dynamicSetting          = "server.dynamic.setting.allowlist"
 	readOnlySetting         = "server.databases.default_to_read_only"
 	readOnlyNamesSetting    = "server.databases.read_only"
@@ -215,8 +216,8 @@ var generalSettings = []setting{
 		description: "Whether a query fails if a hint cannot be followed. GrafQLite always gives a notification."},
 	{name: "dbms.cypher.infer_schema_parts", value: "OFF", valid: oneOf("MOST_SELECTIVE_LABEL", "OFF"),
 		description: "Whether estimates use labels that the query does not name. GrafQLite never does."},
-	{name: "dbms.cypher.lenient_create_relationship", value: "false", valid: aBoolean,
-		description: "Whether CREATE skips a relationship if one of its nodes is null. GrafQLite always fails."},
+	{name: lenientCreateSetting, value: "false", valid: aBoolean, used: true,
+		description: "Whether CREATE and MERGE skip a relationship if one of its nodes is null, instead of failing."},
 	{name: batchStrategySetting, value: "DEFAULT", valid: oneOf("DEFAULT", "NONE", "AUTO"), dynamic: true, used: true,
 		description: "How CALL { ... } IN CONCURRENT TRANSACTIONS forms batches."},
 	{name: retryTimeoutSetting, value: "30s", valid: aDuration("", 0), dynamic: true, used: true,

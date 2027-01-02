@@ -273,6 +273,7 @@ gql serve ./people.gqlite --setting db.transaction.timeout=30s \
 | `db.lock.acquisition.timeout` | `0s` | how long a transaction waits for a lock |
 | `dbms.cypher.forbid_exhaustive_shortestpath` | `false` | whether `shortestPath` fails instead of trying one path after the other, if the shortest path does not meet a condition on the whole path, such as `length(p) > 3` |
 | `dbms.cypher.forbid_shortestpath_common_nodes` | `true` | whether `shortestPath` fails if both ends are the same node. With `false` it finds no path |
+| `dbms.cypher.lenient_create_relationship` | `false` | whether `CREATE` and `MERGE` skip a relationship if one of its nodes is null, instead of failing |
 | `dbms.cypher.transactions.default_subquery_batch_strategy` | `DEFAULT` | how `CALL { ... } IN CONCURRENT TRANSACTIONS` forms batches |
 | `dbms.cypher.transactions.default_subquery_retry_timeout` | `30s` | how long `ON ERROR RETRY` tries a batch again |
 | `dbms.security.auth_max_failed_attempts` | `3` | the wrong passwords in a row that lock a user, 0 for no limit |

@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
@@ -21,13 +22,21 @@ func execCreate(g *graph.Graph, rows []row, c CreateClause, p Params) ([]row, er
 			if err != nil {
 				return nil, err
 			}
-			if pat.PathVar != "" {
-				nr[pat.PathVar] = path
-			}
+			nr.namePath(pat, path)
 		}
 		out = append(out, nr)
 	}
 	return out, nil
+}
+
+// namePath gives a created path its name. The value is null without a path.
+func (r row) namePath(pattern Pattern, path PathValue) {
+	if pattern.PathVar == "" {
+		return
+	}
+	if r[pattern.PathVar] = path; path == nil {
+		r[pattern.PathVar] = nil
+	}
 }
 
 // evalProps evaluates a property expression map into stored properties, dropping null values — Neo4j CREATE omits a property whose value is null rather than storing it.
@@ -71,7 +80,7 @@ func parameterProps(r row, ctx *EvalCtx, parameter Expr) (graph.Properties, erro
 	return props, nil
 }
 
-// createRelationships adds one relationship per RelElem in pat between the already-created nodes, enforcing CREATE constraints: a direction must be present (unless merging), exactly one type is required, variable-length relationships are disallowed, and an existing binding may not be re-bound. It returns the created relationships in element order.
+// createRelationships adds one relationship per RelElem in pat between the already-created nodes, enforcing CREATE constraints: a direction must be present (unless merging), exactly one type is required, variable-length relationships are disallowed, and an existing binding may not be re-bound. It returns the created relationships in element order, and nil for one that has no node at an end.
 func createRelationships(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, nodes []*graph.Node, mergeCreate bool) ([]*graph.Relationship, error) {
 	leftIdx := 0
 	var rels []*graph.Relationship
@@ -99,6 +108,14 @@ func createRelationships(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, nodes
 		}
 		start := nodes[leftIdx]
 		end := nodes[leftIdx+1]
+		if start == nil || end == nil {
+			if re.Var != "" {
+				r[re.Var] = nil
+			}
+			rels = append(rels, nil)
+			leftIdx++
+			continue
+		}
 		if re.Dir == DirIncoming {
 			start, end = end, start
 		}
@@ -152,6 +169,10 @@ func createRelationships(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, nodes
 	}
 	return rels, nil
 }
+
+// createPattern creates the elements of a pattern that do not exist, and
+// returns the path. With the setting for it, there is no path, and no
+// relationship to a null, if a node is null.
 func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate bool) (PathValue, error) {
 	nodes := make([]*graph.Node, 0, (len(pat.Elements)+1)/2)
 	for i, e := range pat.Elements {
@@ -162,6 +183,10 @@ func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate
 		var n *graph.Node
 		if ne.Var != "" {
 			if bound, ok := r[ne.Var]; ok {
+				if bound == nil && len(pat.Elements) > 1 && settingNamed(lenientCreateSetting).current() == "true" {
+					nodes = append(nodes, nil)
+					continue
+				}
 				if n, ok = bound.(*graph.Node); !ok && len(pat.Elements) > 1 {
 					rel := pat.Elements[max(i-1, 1)].(RelElem)
 					return nil, missingNode(rel.Var, ne.Var, bound)
@@ -224,6 +249,9 @@ func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate
 	rels, err := createRelationships(g, ctx, r, pat, nodes, mergeCreate)
 	if err != nil {
 		return nil, err
+	}
+	if slices.Contains(nodes, nil) {
+		return nil, nil
 	}
 	path := make(PathValue, 0, len(pat.Elements))
 	ni, ri := 0, 0
@@ -294,9 +322,7 @@ func execMerge(g *graph.Graph, rows []row, c MergeClause, p Params) ([]row, erro
 		if err != nil {
 			return nil, err
 		}
-		if c.Pattern.PathVar != "" {
-			nr[c.Pattern.PathVar] = path
-		}
+		nr.namePath(c.Pattern, path)
 		if err := applySetItems(ctx, g, nr, c.OnCreate); err != nil {
 			return nil, err
 		}
