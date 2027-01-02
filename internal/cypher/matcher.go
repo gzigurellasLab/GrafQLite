@@ -5006,9 +5006,8 @@ func shortestPathCanUseTargetGuide(ctx *EvalCtx, fr matchFrame, re RelElem, next
 	}
 }
 
-// expandShortestPathToBoundTarget first walks backwards from a bound end node
-// to find its shortest distance map, then expands only forward edges that lie
-// on a shortest route. This avoids enumerating dead-end paths and longer
+// expandShortestPathToBoundTarget first measures the distances to a bound end
+// node, then expands only forward edges that lie on a shortest route. This avoids enumerating dead-end paths and longer
 // alternatives before selecting a shortest path. Predicates whose scope
 // depends on the completed relationship list stay on the ordinary matcher.
 func expandShortestPathToBoundTarget(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *graph.Node, re RelElem, next NodeElem, minH, maxH int) ([]matchFrame, bool, error) {
@@ -5055,52 +5054,47 @@ func expandShortestPathToBoundTarget(g *graph.Graph, ctx *EvalCtx, fr matchFrame
 			blockedNodes[node.ID] = true
 		}
 	}
-	type queueEntry struct {
-		node  uint64
-		depth int
+	// neighbors returns the nodes before or after a node on a path.
+	neighbors := func(before bool) func(uint64) ([]uint64, error) {
+		return func(node uint64) ([]uint64, error) {
+			if err := ctx.checkCancelled(); err != nil {
+				return nil, err
+			}
+			candidates := g.Neighbors(node, graph.Either, types)
+			ctx.recordDBHits(int64(len(candidates)))
+			var found []uint64
+			for _, relationship := range candidates {
+				other := relationship.End
+				if other == node {
+					other = relationship.Start
+				}
+				from := node
+				if before {
+					from = other
+				}
+				if !blockedRelationships[relationship.ID] && !blockedNodes[other] && orientationOk(relationship, from, re.Dir) && relMatches(relationship, re, fr.r, ctx) {
+					found = append(found, other)
+				}
+			}
+			return found, nil
+		}
 	}
-	distance := map[uint64]int{target.ID: 0}
-	queue := []queueEntry{{node: target.ID}}
-	shortest := -1
 	ranked := ctx.pathSelectorCount > 1
-	for len(queue) > 0 {
-		if err := ctx.checkCancelled(); err != nil {
+	back := newSide(target.ID, neighbors(true))
+	distance, shortest := back.distances, -1
+	if ranked {
+		for len(back.border) != 0 && (maxH < 0 || back.depth < maxH) {
+			if err := back.extend(); err != nil {
+				return nil, true, err
+			}
+		}
+		if length, known := distance[start.ID]; known {
+			shortest = length
+		}
+	} else {
+		var err error
+		if shortest, err = shortestWay(newSide(start.ID, neighbors(false)), back, maxH); err != nil {
 			return nil, true, err
-		}
-		current := queue[0]
-		queue = queue[1:]
-		if !ranked && shortest >= 0 && current.depth >= shortest {
-			continue
-		}
-		candidates := g.Neighbors(current.node, graph.Either, types)
-		ctx.recordDBHits(int64(len(candidates)))
-		for _, relationship := range candidates {
-			if blockedRelationships[relationship.ID] || !relMatches(relationship, re, fr.r, ctx) {
-				continue
-			}
-			previous := relationship.End
-			if previous == current.node {
-				previous = relationship.Start
-			}
-			if !orientationOk(relationship, previous, re.Dir) || blockedNodes[previous] {
-				continue
-			}
-			if _, seen := distance[previous]; seen {
-				continue
-			}
-			distance[previous] = current.depth + 1
-			ctx.recordDBHits(1)
-			if previous == start.ID {
-				if shortest < 0 || current.depth+1 < shortest {
-					shortest = current.depth + 1
-				}
-				if !ranked {
-					continue // the shortest path does not pass its start again
-				}
-			}
-			if maxH < 0 || current.depth+1 < maxH {
-				queue = append(queue, queueEntry{node: previous, depth: current.depth + 1})
-			}
 		}
 	}
 	if shortest < 0 {

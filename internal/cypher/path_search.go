@@ -145,10 +145,13 @@ func (s *pathSearch) from(root *graph.Node, ends []*graph.Node, endsKnown bool) 
 	if root == nil || root.Deleted {
 		return nil, nil
 	}
-	s.root, s.depth, s.border, s.ends = root, 0, nil, nil
-	s.reached = map[placeOnPath]*[2]int{}
-	rootState, _ := s.states()
-	s.reach(root, rootState, 0)
+	if endsKnown && len(ends) == 1 && (s.count <= 1 || s.selector == "ALL_SHORTEST") {
+		end, err := s.between(root, ends[0])
+		if err != nil || end != nil {
+			return end.frames, err
+		}
+	}
+	s.startAt(root)
 	open := map[uint64]*searchedEnd{}
 	var order []*searchedEnd
 	add := func(nodes []*graph.Node) {
@@ -189,6 +192,65 @@ func (s *pathSearch) from(root *graph.Node, ends []*graph.Node, endsKnown bool) 
 		frames = append(frames, end.frames...)
 	}
 	return frames, nil
+}
+
+func (s *pathSearch) startAt(root *graph.Node) {
+	s.root, s.depth, s.border, s.ends = root, 0, nil, nil
+	s.reached = map[placeOnPath]*[2]int{}
+	state, _ := s.states()
+	s.reach(root, state, 0)
+}
+
+// between searches from the root and from the only end at the same time, until
+// the two searches meet. It is enough to look at the places that are on a way of
+// that length. It returns nil if the selector needs longer paths too, because
+// for example all ways of that length repeat a relationship.
+func (s *pathSearch) between(root, last *graph.Node) (*searchedEnd, error) {
+	end := &searchedEnd{node: last, lengths: map[int]bool{}}
+	s.startAt(root)
+	back := *s
+	back.fromEnd = !s.fromEnd
+	back.startAt(last)
+	for !s.meets(&back) {
+		nearer := s
+		if len(back.border) < len(s.border) {
+			nearer = &back
+		}
+		if len(nearer.border) == 0 {
+			return end, nil // no way leads from one to the other
+		}
+		if err := nearer.extend(nearer.depth + 1); err != nil {
+			return end, err
+		}
+	}
+	length := s.depth + back.depth
+	for s.depth < length {
+		rest := length - s.depth
+		s.border = slices.DeleteFunc(s.border, func(place placeOnPath) bool {
+			lengths := back.reached[place]
+			return lengths == nil || lengths[rest%2] != rest
+		})
+		if err := s.extend(s.depth + 1); err != nil {
+			return end, err
+		}
+	}
+	if err := s.search(end, length); err != nil {
+		return end, err
+	}
+	if !s.complete(end) {
+		return nil, nil
+	}
+	return end, nil
+}
+
+// meets tells whether both searches have reached the same place. The shortest
+// way through it has the length of both together.
+func (s *pathSearch) meets(back *pathSearch) bool {
+	border, other := s.border, back.reached
+	if len(back.border) < len(border) {
+		border, other = back.border, s.reached
+	}
+	return slices.ContainsFunc(border, func(place placeOnPath) bool { return other[place] != nil })
 }
 
 // reach notes that a node can be reached in a state, and in the states that
@@ -336,15 +398,19 @@ func (s *pathSearch) search(end *searchedEnd, length int) error {
 	if length > 0 && !end.longer[0] && !end.longer[1] {
 		end.done = true
 	}
+	end.done = end.done || s.complete(end)
+	return nil
+}
+
+// complete tells whether the selector needs no longer paths to an end.
+func (s *pathSearch) complete(end *searchedEnd) bool {
 	switch s.selector {
 	case "ANY", "SHORTEST", "ANY_SHORTEST":
-		end.done = end.done || len(end.frames) >= s.count
+		return len(end.frames) >= s.count
 	case "ALL_SHORTEST":
-		end.done = end.done || len(end.lengths) > 0
-	default:
-		end.done = end.done || len(end.lengths) >= s.count
+		return len(end.lengths) > 0
 	}
-	return nil
+	return len(end.lengths) >= s.count
 }
 
 // wayBack is the part of a path that the search has from an end.

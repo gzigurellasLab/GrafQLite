@@ -32,6 +32,50 @@ func TestShortestPathsBetweenKnownNodesReadLittle(t *testing.T) {
 	}
 }
 
+// A search between two nodes goes from both of them, so that it does not read
+// all that is nearer to one of them than the other.
+func TestShortestPathsGoFromBothEnds(t *testing.T) {
+	// A tree in which the node n has the children 3n-1, 3n and 3n+1.
+	engine := &countedReads{InMemoryStorage: graph.NewInMemory()}
+	g := graph.NewWithEngine(engine)
+	for i := range uint64(29_524) {
+		if _, err := g.AddNode([]string{"T"}, graph.Properties{"id": int64(i + 1)}); err != nil {
+			t.Fatal(err)
+		}
+		if i > 0 {
+			if _, err := g.AddRel("N", (i+2)/3-1, i, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	catalog := graph.NewIndexCatalog()
+	catalog.SetPropertyIndexes([]graph.PropertyIndex{{Name: "ids", EntityType: "NODE", Label: "T", Type: "RANGE", Property: "id"}})
+	g.SetIndexCatalog(catalog)
+	g.Publish()
+	for query, want := range map[string]string{
+		"MATCH p = ANY SHORTEST (:T {id: 5})--{2,}(:T {id: 364}) RETURN length(p)":                              "[[7]]",
+		"MATCH p = ALL SHORTEST (:T {id: 5}) ((x:T)-[:N]-(y:T))+ (:T {id: 364}) RETURN length(p)":               "[[7]]",
+		"MATCH p = SHORTEST 1 GROUP (:T {id: 5})-[:N]-+(:T {id: 364}) RETURN length(p)":                         "[[7]]",
+		"MATCH p = ANY SHORTEST (:T {id: 5})-[:N]-+(:T {id: 364} WHERE false) RETURN length(p)":                 "[]",
+		"MATCH p = ANY SHORTEST (a:T {id: 5})--{2,}(b:T WHERE b.id = 364) RETURN length(p)":                     "[[7]]",
+		"MATCH p = ANY SHORTEST (:T {id: 5}) ((x)-[:N]->(y))+ (:T {id: 364}) RETURN length(p)":                  "[]",
+		"MATCH p = shortestPath((a:T {id: 5})-[*]-(b:T {id: 364})) RETURN length(p)":                            "[[7]]",
+		"MATCH (a:T {id: 5}), (b:T {id: 364}) MATCH p = ANY SHORTEST (a)--{2,}(b) RETURN length(p)":             "[[7]]",
+		"MATCH p = ANY SHORTEST (:T {id: 5}) ((x)-[:N]-(y))+ (:T {id: 6}) RETURN length(p)":                     "[[2]]",
+		"MATCH p = ANY SHORTEST (:T {id: 5})-[:N]-{1,6}(:T {id: 364}) RETURN length(p)":                         "[]",
+		"MATCH p = ANY SHORTEST (:T {id: 5}) ((x)<-[:N]-(y))* ((u)-[:N]->(v))+ (:T {id: 364}) RETURN length(p)": "[[7]]",
+	} {
+		run(t, g, query) // the first query builds the index
+		engine.reads = 0
+		if rows := fmt.Sprint(run(t, g, query).Rows); rows != want {
+			t.Errorf("%s: %s, want %s", query, rows, want)
+		}
+		if engine.reads > 2500 {
+			t.Errorf("%s reads %d elements", query, engine.reads)
+		}
+	}
+}
+
 // The results are the same with and without indexes.
 func TestEndsOfShortestPathsDoNotChangeResults(t *testing.T) {
 	build := func(indexed bool) *graph.Graph {
