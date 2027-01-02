@@ -366,6 +366,7 @@ type UnwindClause struct {
 type UseClause struct {
 	Graph Expr
 	at    sourceOffset // of USE
+	end   sourceOffset // the next clause
 }
 
 // LoadCSVClause streams CSV records into the pipeline.

@@ -225,7 +225,7 @@ func (p *parser) parseYield(c *CallClause) error {
 func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause bool) ([]Clause, error) {
 	at := p.sourceOffset(p.pos)
 	start := tokenStart(p.peek())
-	clauses, err := p.parseUnionPart(hasScopeClause)
+	clauses, err := p.parseUnionPart(kind, hasScopeClause)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +261,7 @@ func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause b
 	endAt := func(part *Query, end int) {
 		part.firstUses = p.firstUses(start, end)
 		if start >= 0 && start <= end && end <= len(p.src) {
-			part.Source = strings.TrimSpace(p.src[start:end])
+			part.Source = p.sourceBetween(start, end)
 		}
 	}
 	for p.atKw("union") {
@@ -275,7 +275,7 @@ func (p *parser) parseSubqueryBody(kind string, scope []string, hasScopeClause b
 			p.pos++
 		}
 		start = tokenStart(p.peek())
-		if clauses, err = p.parseUnionPart(hasScopeClause); err != nil {
+		if clauses, err = p.parseUnionPart(kind, hasScopeClause); err != nil {
 			return nil, err
 		}
 		if len(clauses) == 0 {
@@ -316,13 +316,19 @@ func (groupClause) isClause() {}
 
 // parseUnionPart parses the clauses up to a UNION, or to the end. Each query
 // before or after a NEXT can be a group.
-func (p *parser) parseUnionPart(hasScopeClause bool) ([]Clause, error) {
+func (p *parser) parseUnionPart(kind string, hasScopeClause bool) ([]Clause, error) {
 	var part []Clause
 	for {
 		if !p.at(tLBrace) {
+			first := p.pos
 			clauses, err := p.parseClauses()
 			if err != nil {
 				return nil, err
+			}
+			if len(part) == 0 {
+				if err := p.putUseFirst(first, clauses, kind, hasScopeClause); err != nil {
+					return nil, err
+				}
 			}
 			if part = p.joinParts(part, clauses); !p.at(tLBrace) || len(clauses) == 0 {
 				if len(clauses) == 0 && len(part) != 0 {
@@ -440,7 +446,7 @@ func (p *parser) subquerySource(open, close token) string {
 	if start < 0 || end < start || end > len(p.src) {
 		return ""
 	}
-	return strings.TrimSpace(p.src[start:end])
+	return p.sourceBetween(start, end)
 }
 
 // synthesizeStandaloneCall appends an implicit RETURN of the call's exposed columns (in order)

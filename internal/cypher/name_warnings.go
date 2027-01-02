@@ -79,6 +79,9 @@ func (p *parser) setGraphOfNames(first int, clauses []Clause) {
 		return
 	}
 	use, ok := clauses[0].(UseClause)
+	if _, with := clauses[0].(WithClause); with && len(clauses) > 1 {
+		use, ok = clauses[1].(UseClause)
+	}
 	if !ok {
 		return
 	}

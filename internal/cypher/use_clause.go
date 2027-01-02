@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -22,7 +23,7 @@ func (p *parser) parseUse() (UseClause, error) {
 	}
 	p.afterUse = p.pos + 1
 	graph, err := p.parsePostfix()
-	return UseClause{Graph: graph, at: at}, err
+	return UseClause{Graph: graph, at: at, end: p.sourceOffset(p.pos)}, err
 }
 
 // graphFollows reports whether the token at the offset starts the name of a
@@ -196,6 +197,51 @@ func onOwnGraph(clauses []Clause, source string, countsRows bool) []Clause {
 
 func misplacedUse(use UseClause) error {
 	return errorAt(use.at, "42N73", nil, "USE clause must be either the first clause in a (sub-)query or preceded by an importing WITH clause in a sub-query.")
+}
+
+// swappedUse has where a USE after WITH starts and ends in the text of a query.
+type swappedUse struct{ start, end int }
+
+// putUseFirst exchanges an importing WITH and the USE after it, so that the
+// clauses of a subquery always start with USE. Both orders mean the same. The
+// clauses begin at the first token.
+func (p *parser) putUseFirst(first int, clauses []Clause, kind string, hasScopeClause bool) error {
+	if len(clauses) < 2 {
+		return nil
+	}
+	with, ok := clauses[0].(WithClause)
+	use, selects := clauses[1].(UseClause)
+	if !ok || !selects {
+		return nil
+	}
+	if kind == "CALL" && hasScopeClause {
+		return errorAt(use.at, "42N73", nil, "USE clause must be the first clause in a (sub-)query.")
+	}
+	if kind == "" || !onlyImports(with.Projection) {
+		return misplacedUse(use)
+	}
+	clauses[0], clauses[1] = use, with
+	if use.at != 0 {
+		p.swappedUses[p.toks[first].start] = swappedUse{int(use.at) - 1, int(use.end) - 1}
+	}
+	if p.clauseStarts != nil {
+		before, after := &clauses[0], &clauses[1]
+		p.clauseStarts[before], p.clauseStarts[after] = p.clauseStarts[after], p.clauseStarts[before]
+	}
+	return nil
+}
+
+// sourceBetween returns a part of the query, with each USE before the WITH that
+// it follows.
+func (p *parser) sourceBetween(start, end int) string {
+	text := ""
+	for _, with := range slices.Sorted(maps.Keys(p.swappedUses)) {
+		if use := p.swappedUses[with]; with >= start && use.end <= end {
+			text += p.src[start:with] + p.src[use.start:use.end] + " " + p.src[with:use.start]
+			start = use.end
+		}
+	}
+	return strings.TrimSpace(text + p.src[start:end])
 }
 
 // checkGraphAfterNext checks that the USE after a NEXT names the database that
