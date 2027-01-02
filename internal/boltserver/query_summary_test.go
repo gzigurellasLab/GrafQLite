@@ -197,3 +197,97 @@ func TestBoltSummaryCountsUserChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestBoltSummaryCountsChangesOfCatalogs(t *testing.T) {
+	manager, err := db.OpenManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	driver := serveUsers(t, NewServerWithManagerUsers(manager, "test", map[string]User{"neo4j": {Password: "password", Roles: []string{"admin"}}}))("neo4j")
+	defer driver.Close()
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "system"})
+	defer session.Close()
+	updates := func(query string) int {
+		t.Helper()
+		result, err := session.Run(query, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		summary, err := result.Consume()
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		return summary.Counters().SystemUpdates()
+	}
+	for _, test := range []struct {
+		query string
+		want  int
+	}{
+		{"CREATE USER una SET PASSWORD 'password1'", 1},
+		// Roles.
+		{"CREATE ROLE one", 1},
+		{"CREATE ROLE one IF NOT EXISTS", 0},
+		{"CREATE OR REPLACE ROLE one", 2},
+		{"CREATE OR REPLACE ROLE two", 1},
+		{"GRANT ROLE one, two TO una", 2},
+		{"GRANT ROLE one, two TO una", 0},
+		{"REVOKE ROLE one FROM una", 1},
+		{"REVOKE ROLE one, two FROM una", 1},
+		// Privileges: one for each row of SHOW PRIVILEGES.
+		{"GRANT ACCESS ON DATABASE neo4j, system TO one, two", 4},
+		{"GRANT ACCESS ON DATABASE neo4j TO one", 0},
+		{"GRANT READ {a, b} ON GRAPH * NODES A, B TO one", 4},
+		{"GRANT READ {a, c} ON GRAPH * NODES A TO one", 1},
+		{"GRANT MATCH {*} ON GRAPH * TO one", 2},
+		{"GRANT WRITE ON GRAPH * TO one", 2},
+		{"GRANT CREATE ON GRAPH * TO one", 2},
+		{"GRANT SET LABEL A, B ON GRAPH * TO one", 2},
+		{"DENY ACCESS ON DATABASE neo4j TO one", 1},
+		{"CREATE ROLE three AS COPY OF one", 3},
+		{"CREATE ROLE four AS COPY OF two", 2},
+		{"CREATE OR REPLACE ROLE four AS COPY OF one", 4},
+		{"REVOKE ACCESS ON DATABASE neo4j, system FROM one", 3},
+		{"REVOKE GRANT WRITE ON GRAPH * FROM one", 2},
+		{"REVOKE WRITE ON GRAPH * FROM one", 0},
+		{"RENAME ROLE three TO five", 1},
+		{"DROP ROLE four", 1},
+		{"DROP ROLE four IF EXISTS", 0},
+		// Auth rules.
+		{"CYPHER 25 CREATE AUTH RULE r SET CONDITION abac.oidc.user_attribute('x') = 'y'", 1},
+		{"CYPHER 25 CREATE AUTH RULE r IF NOT EXISTS SET CONDITION abac.oidc.user_attribute('x') = 'y'", 0},
+		{"CYPHER 25 CREATE OR REPLACE AUTH RULE r SET CONDITION abac.oidc.user_attribute('x') = 'y'", 2},
+		{"CYPHER 25 ALTER AUTH RULE r SET ENABLED false", 1},
+		{"CYPHER 25 GRANT ROLE two TO AUTH RULE r", 1},
+		{"CYPHER 25 RENAME AUTH RULE r TO s", 1},
+		{"CYPHER 25 DROP AUTH RULE s", 1},
+		{"CYPHER 25 DROP AUTH RULE s IF EXISTS", 0},
+		// Databases and aliases.
+		{"CREATE DATABASE films", 1},
+		{"CREATE DATABASE films IF NOT EXISTS WAIT", 0},
+		{"CREATE OR REPLACE DATABASE films WAIT", 2},
+		{"STOP DATABASE films WAIT", 1},
+		{"STOP DATABASE films WAIT", 1},
+		{"START DATABASE films WAIT", 1},
+		{"ALTER DATABASE films SET ACCESS READ ONLY WAIT", 1},
+		{"ALTER DATABASE none IF EXISTS SET ACCESS READ ONLY", 0},
+		{"CREATE ALIAS cinema FOR DATABASE films", 1},
+		{"CREATE ALIAS cinema IF NOT EXISTS FOR DATABASE films", 0},
+		{"CREATE OR REPLACE ALIAS cinema FOR DATABASE films", 2},
+		{"CREATE OR REPLACE ALIAS theatre FOR DATABASE films", 1},
+		{"ALTER ALIAS cinema SET DATABASE TARGET neo4j", 1},
+		{"DROP ALIAS cinema FOR DATABASE", 1},
+		{"DROP ALIAS cinema IF EXISTS FOR DATABASE", 0},
+		{"DROP DATABASE films CASCADE ALIASES WAIT", 2},
+		{"DROP DATABASE films IF EXISTS", 0},
+		{"CREATE COMPOSITE DATABASE both WAIT", 1},
+		{"CREATE ALIAS both.a FOR DATABASE neo4j", 1},
+		{"CREATE ALIAS both.b FOR DATABASE neo4j", 1},
+		{"DROP COMPOSITE DATABASE both CASCADE ALIASES WAIT", 3},
+		{"SHOW DATABASES", 0},
+	} {
+		if got := updates(test.query); got != test.want {
+			t.Errorf("%s: system updates = %d; want %d", test.query, got, test.want)
+		}
+	}
+}

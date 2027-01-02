@@ -40,12 +40,16 @@ func (s *Server) changeAuthRules(command *cypher.AuthRuleCommand, params cypher.
 	s.usersMu.Lock()
 	defer s.usersMu.Unlock()
 	rule, exists := s.authRules[name]
+	updates := 1
 	if command.Verb == "CREATE" {
 		if exists && command.Conditional {
 			return &cypher.Result{}, nil
 		}
 		if exists && !command.Replace {
 			return nil, describedArgumentError(authRuleExists(name), "Failed to create the specified auth rule '%s': Auth rule already exists.", name)
+		}
+		if exists {
+			updates++
 		}
 		rule, exists = AuthRule{Name: name, Enabled: true}, true
 	}
@@ -82,7 +86,7 @@ func (s *Server) changeAuthRules(command *cypher.AuthRuleCommand, params cypher.
 		s.authRules = before
 		return nil, fmt.Errorf("persist auth rule: %w", err)
 	}
-	return &cypher.Result{}, nil
+	return &cypher.Result{SystemUpdates: updates}, nil
 }
 
 func authRuleExists(name string) *gqlstatus.Status {

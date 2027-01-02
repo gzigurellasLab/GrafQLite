@@ -115,8 +115,10 @@ func (s *Server) executeAdminQueryWithParams(requester *connState, query string,
 			var resolved *databaseCommand
 			if resolved, err = resolveDatabaseCommand(command, params); err == nil {
 				notifications := s.allocationNotifications(resolved)
+				updates := s.databaseUpdates(resolved, s.expectedKindOfName)
 				result, err := s.executeDatabaseCommand(requester, resolved)
 				if err == nil {
+					result.SystemUpdates = updates
 					result.Statuses = append(notifications, result.Statuses...)
 				}
 				return result, true, err
@@ -334,6 +336,7 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 		if err == nil {
 			var resolved *aliasCommand
 			if resolved, err = resolveAliasCommand(command, params); err == nil {
+				result.SystemUpdates = s.aliasUpdates(resolved, s.kindOfName)
 				err = s.executeAliasCommand(resolved)
 				result.Statuses = resolved.notifications()
 			}

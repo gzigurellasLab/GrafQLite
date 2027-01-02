@@ -532,17 +532,7 @@ func (m *Manager) DropComposite(name string, cascade bool) error {
 	if !m.composites[name] {
 		return fmt.Errorf("composite database %q does not exist", name)
 	}
-	var constituents []string
-	for alias := range m.remoteAliases {
-		if strings.HasPrefix(alias, name+".") {
-			constituents = append(constituents, alias)
-		}
-	}
-	for alias := range m.compositeAliases {
-		if strings.HasPrefix(alias, name+".") {
-			constituents = append(constituents, alias)
-		}
-	}
+	constituents := m.constituentsLocked(name)
 	if !cascade && len(constituents) > 0 {
 		return hasAliases("composite database", name, constituents)
 	}
@@ -2618,6 +2608,33 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 }
 
 // aliasesOfLocked returns the aliases of a database, and those in composites.
+// CountAliases counts the aliases that CASCADE ALIASES deletes with a database.
+func (m *Manager) CountAliases(name string) int {
+	name = m.FoldName(name)
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.composites[name] {
+		return len(m.constituentsLocked(name))
+	}
+	aliases, compositeAliases := m.aliasesOfLocked(name)
+	return len(aliases) + len(compositeAliases)
+}
+
+// constituentsLocked returns the aliases in a composite database.
+func (m *Manager) constituentsLocked(name string) (aliases []string) {
+	for alias := range m.remoteAliases {
+		if strings.HasPrefix(alias, name+".") {
+			aliases = append(aliases, alias)
+		}
+	}
+	for alias := range m.compositeAliases {
+		if strings.HasPrefix(alias, name+".") {
+			aliases = append(aliases, alias)
+		}
+	}
+	return aliases
+}
+
 func (m *Manager) aliasesOfLocked(name string) (aliases, compositeAliases []string) {
 	for alias, target := range m.aliases {
 		if target == name {

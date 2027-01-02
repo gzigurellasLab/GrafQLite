@@ -78,9 +78,16 @@ func (s *Server) createRole(command *cypher.RoleCommand, name, sourceName string
 		}
 		copied = s.privilegesOf(source)
 	}
+	updates := 1
+	for _, effect := range []string{"GRANT", "DENY"} { // each kind is copied at once
+		if slices.ContainsFunc(copied, func(privilege Privilege) bool { return privilege.Effect == effect }) {
+			updates++
+		}
+	}
 	restore := s.rolesLocked()
 	if s.roleExists(role) {
 		s.removeRole(role)
+		updates++
 	}
 	s.storeRole(role, copied)
 	if command.Immutable {
@@ -89,16 +96,17 @@ func (s *Server) createRole(command *cypher.RoleCommand, name, sourceName string
 		}
 		s.immutableRoles[role] = true
 	}
-	return s.persistRoles(restore)
+	return s.persistRoles(restore, updates)
 }
 
-// persistRoles stores the changed roles, or takes the changes back.
-func (s *Server) persistRoles(restore func()) (*cypher.Result, error) {
+// persistRoles stores the changed roles, or takes the changes back. The result
+// counts the changes.
+func (s *Server) persistRoles(restore func(), updates int) (*cypher.Result, error) {
 	if err := s.persistUsersLocked(); err != nil {
 		restore()
 		return nil, fmt.Errorf("persist role catalog: %w", err)
 	}
-	return &cypher.Result{}, nil
+	return &cypher.Result{SystemUpdates: updates}, nil
 }
 
 func (s *Server) dropRole(command *cypher.RoleCommand, name string) (*cypher.Result, error) {
@@ -113,7 +121,7 @@ func (s *Server) dropRole(command *cypher.RoleCommand, name string) (*cypher.Res
 	case s.roleExists(role):
 		restore := s.rolesLocked()
 		s.removeRole(role)
-		return s.persistRoles(restore)
+		return s.persistRoles(restore, 1)
 	case command.Conditional:
 		return &cypher.Result{}, nil
 	}
@@ -158,7 +166,7 @@ func (s *Server) renameRole(command *cypher.RoleCommand, name, newName string) (
 	}
 	s.removeRole(role)
 	s.storeRole(newRole, privileges)
-	return s.persistRoles(restore)
+	return s.persistRoles(restore, 1)
 }
 
 // roleOwners are the users or the auth rules that a command gives roles to or
@@ -227,16 +235,17 @@ func (s *Server) assignRoles(command *cypher.RoleCommand, roles, targets []strin
 			assignments[target] = append(assignments[target], role)
 		}
 	}
-	restore := s.rolesLocked()
+	restore, updates := s.rolesLocked(), 0
 	for target, changed := range assignments {
 		assigned, _ := owners.roles(target)
+		next := slices.DeleteFunc(slices.Clone(assigned), func(role string) bool { return slices.Contains(changed, role) })
 		if grant {
-			owners.setRoles(target, appendUniqueRoleNames(slices.Clone(assigned), changed...))
-			continue
+			next = appendUniqueRoleNames(slices.Clone(assigned), changed...)
 		}
-		owners.setRoles(target, slices.DeleteFunc(slices.Clone(assigned), func(role string) bool { return slices.Contains(changed, role) }))
+		updates += max(len(next)-len(assigned), len(assigned)-len(next))
+		owners.setRoles(target, next)
 	}
-	result, err := s.persistRoles(restore)
+	result, err := s.persistRoles(restore, updates)
 	if err == nil {
 		result.Statuses = idle.notifications
 	}
