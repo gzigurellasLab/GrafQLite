@@ -117,12 +117,14 @@ func relationshipCandidates(g *graph.Graph, ctx *EvalCtx, r row, start NodeElem,
 				return nil, false
 			}
 		}
+		countEqualityReads(g, "RELATIONSHIP", name, values, 1)
 		return slices.Sorted(slices.Values(ids)), true
 	}
 	if nodeSeek {
 		return nil, false
 	}
 	if name, property, values, _, indexed := relationshipSchemaMembershipIndexProbeForRow(g, ctx, r, relationship, ctx.indexMembershipPredicates[relationship.Var]); indexed {
+		countMembershipReads(g, "RELATIONSHIP", name, property, values)
 		return membershipIndexCandidates(values, func(value any) []uint64 { return g.RelIDsByTypeProp(name, property, value) }), true
 	}
 	if !ctx.candidatesDependOnRow(relationship.Var) {
@@ -132,5 +134,6 @@ func relationshipCandidates(g *graph.Graph, ctx *EvalCtx, r row, start NodeElem,
 	if !indexed || predicate.TextIndex {
 		return nil, false
 	}
+	countRangeRead(g, "RELATIONSHIP", name, property, nil, false)
 	return slices.Sorted(slices.Values(g.RelIDsInRange(name, property, propertyRange(ctx, r, predicate, bound)))), true
 }

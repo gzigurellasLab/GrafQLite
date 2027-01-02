@@ -667,6 +667,7 @@ func optionalHashJoinRowsOnVariables(g *graph.Graph, ctx *EvalCtx, inputs []row,
 		// Keep the physical access path honest with the NodeByLabelScan shown
 		// in EXPLAIN. matchPattern still checks the full anchor node pattern.
 		ids := g.NodesByLabel(anchor.Labels[0])
+		g.IndexCatalog().CountLookup("NODE")
 		if patternHasVariableLengthExpansion(pattern) && len(ids) > 0 && ctx.dbHits != nil {
 			// A NodeByLabelScan pays once for the label token lookup in addition
 			// to the bound-node records visited below.

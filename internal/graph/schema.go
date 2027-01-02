@@ -64,6 +64,7 @@ type IndexCatalog struct {
 	property []PropertyIndex
 	fulltext map[string]FulltextIndex
 	vector   map[string]VectorIndex
+	reads    map[string]*indexReads // by the names of the indexes
 }
 
 func (c *IndexCatalog) SetPropertyIndexes(indexes []PropertyIndex) {
@@ -84,6 +85,7 @@ func (c *IndexCatalog) SetPropertyIndexes(indexes []PropertyIndex) {
 			}
 		}
 	}
+	c.trackReads(nil)
 }
 
 // PropertyIndexNamed returns the range, point or text index with this name.
@@ -388,11 +390,12 @@ func NewIndexCatalog() *IndexCatalog {
 func (c *IndexCatalog) CopyFrom(source *IndexCatalog) {
 	source.mu.RLock()
 	property := append([]PropertyIndex(nil), source.property...)
-	fulltext, vector := maps.Clone(source.fulltext), maps.Clone(source.vector)
+	fulltext, vector, reads := maps.Clone(source.fulltext), maps.Clone(source.vector), source.reads
 	source.mu.RUnlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.property, c.fulltext, c.vector = property, fulltext, vector
+	c.trackReads(reads)
 }
 
 func (c *IndexCatalog) PutFulltext(index FulltextIndex) {
@@ -405,6 +408,7 @@ func (c *IndexCatalog) PutFulltext(index FulltextIndex) {
 	index.RelationshipTypes = append([]string(nil), index.RelationshipTypes...)
 	index.Properties = append([]string(nil), index.Properties...)
 	c.fulltext[index.Name] = index
+	c.trackReads(nil)
 }
 
 func (c *IndexCatalog) DeleteFulltext(name string) bool {
@@ -414,6 +418,7 @@ func (c *IndexCatalog) DeleteFulltext(name string) bool {
 		return false
 	}
 	delete(c.fulltext, name)
+	delete(c.reads, name)
 	return true
 }
 
@@ -439,6 +444,7 @@ func (c *IndexCatalog) PutVector(index VectorIndex) {
 	index.Labels = append([]string(nil), index.Labels...)
 	index.FilterProperties = append([]string(nil), index.FilterProperties...)
 	c.vector[index.Name] = index
+	c.trackReads(nil)
 }
 func (c *IndexCatalog) DeleteVector(name string) bool {
 	c.mu.Lock()
@@ -447,6 +453,7 @@ func (c *IndexCatalog) DeleteVector(name string) bool {
 		return false
 	}
 	delete(c.vector, name)
+	delete(c.reads, name)
 	return true
 }
 func (c *IndexCatalog) Vector(name string) (VectorIndex, bool) {

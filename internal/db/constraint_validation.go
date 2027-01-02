@@ -40,6 +40,9 @@ type written struct {
 	rels  []*graph.Relationship
 	// partly is set if there are other elements in the graph.
 	partly bool
+	// indexes counts the reads to find equal values. It is nil if nobody is
+	// interested.
+	indexes *graph.IndexCatalog
 }
 
 func everythingIn(g *graph.Graph) written {
@@ -51,7 +54,7 @@ func writtenBetween(before, after *graph.Graph) written {
 	if !known {
 		return everythingIn(after)
 	}
-	w := written{graph: after, partly: true}
+	w := written{graph: after, partly: true, indexes: after.IndexCatalog()}
 	for _, id := range nodes {
 		if node := after.Node(id); node != nil {
 			w.nodes = append(w.nodes, node)
@@ -197,6 +200,7 @@ func (c uniqueConstraint) violation(w written, equalNaN bool) *violation {
 				return &violation{constraint: c, element: element}
 			}
 		case "UNIQUE", "KEY":
+			w.indexes.CountReads(c.Name, 1)
 			if other, exists := equal.of(element); exists {
 				if element.id < other.id {
 					element, other = other, element

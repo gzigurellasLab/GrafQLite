@@ -276,9 +276,17 @@ func (d *DB) showIndexes() *cypher.Result {
 			owner, statement = index.owner.Name, showConstraintCreateStatement(*index.owner)
 		}
 		options := map[string]any{"indexConfig": config, "indexProvider": index.provider}
+		usage, tracked := d.catalog.Usage(index.name)
+		if index.kind == "LOOKUP" {
+			usage, tracked = d.catalog.LookupUsage(index.entityType)
+		}
+		var reads any
+		if tracked {
+			reads = int64(usage.Reads)
+		}
 		rows = append(rows, []any{
 			int64(i), index.name, "ONLINE", float64(100), index.kind, index.entityType, labelsOrTypes, propertyNames, index.provider,
-			owner, nil, nil, nil, options, "", statement,
+			owner, timeOrNull(usage.LastRead), reads, timeOrNull(usage.Since), options, "", statement,
 		})
 	}
 	return schemaTable(columns, rows)

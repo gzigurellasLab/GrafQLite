@@ -564,6 +564,7 @@ func orderedRangeValueGroupCandidates(g *graph.Graph, clause MatchClause, params
 		return nil, "", false
 	}
 	wanted.Descending = clause.RangeIndexOrder.Desc
+	countRangeRead(g, "NODE", label, property, nil, false)
 	return g.NodeIDsInRange(label, property, wanted), property, true
 }
 
