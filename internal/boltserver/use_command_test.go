@@ -69,7 +69,7 @@ func TestUseBeforeSchemaCommands(t *testing.T) {
 		{"PROFILE " + names, "[]", true},
 		{"USE nope CREATE INDEX i FOR (n:T) ON (n.a)", "Neo.ClientError.Database.DatabaseNotFound", false},
 		{"USE nope CREATE INDEX i FOR (n:T) ON (n.a)", "Neo.ClientError.Database.DatabaseNotFound", true},
-		{"USE other CREATE INDEX i FOR (n:T) ON (n.a)", "Neo.ClientError.Statement.ExecutionFailed", true},
+		{"USE other CREATE INDEX i FOR (n:T) ON (n.b)", "[]", true},
 		{"USE other SHOW DATABASES", "Neo.ClientError.Statement.SyntaxError", false},
 		{"USE other CREATE USER x SET PASSWORD 'password12'", "Neo.ClientError.Statement.SyntaxError", false},
 		{"CREATE ROLE one", "[]", false},

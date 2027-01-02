@@ -4635,11 +4635,11 @@ without changing either branch's duplicate semantics. Engine and Bolt coverage
 includes rows, plans, and Cypher 5 execution
 (`TestUnionDistinctIsExplicitInBothLanguages`,
 `TestBoltCypher25ClausesAreVersionGatedAndExecute`).
-A single-DB handle rejects another database, and top-level cross-database
-switching inside an explicit transaction is rejected. Correlated subqueries
-route to local or remote composite constituents; writes commit on the selected
-constituent (and are not atomically coupled to an explicit transaction on a
-different database).
+A single-DB handle rejects another database. A transaction of a server can use
+several databases and change one of them
+(`TestUseOfOtherDatabasesInTransactions`). Correlated subqueries route to local
+or remote composite constituents; outside a transaction, writes commit on the
+selected constituent.
 `FINISH` runs preceding side effects without producing a result and
 is now enforced as a terminal query-part clause: parsing rejects following
 clauses and `UNION`, and direct AST execution cannot run clauses after it

@@ -2612,9 +2612,9 @@ func TestCypherUseRoutesBoltQueryWithoutChangingSessionDatabase(t *testing.T) {
 	if cs.database != "neo4j" {
 		t.Fatalf("query-scoped USE changed the Bolt session database to %q", cs.database)
 	}
-	cs.txn = mdbWorking(t, m, "neo4j")
-	if _, err := s.executeQuery(cs, `USE analytics RETURN 1`, nil); err == nil {
-		t.Fatal("cross-database USE was accepted inside an explicit transaction")
+	cs.txn, cs.txnDatabase = mdbWorking(t, m, "neo4j"), "neo4j"
+	if res, err := s.executeQuery(cs, `USE analytics MATCH (n:ParamOnly) RETURN count(n)`, nil); err != nil || res.Rows[0][0] != int64(1) {
+		t.Fatalf("in a transaction: %v, %v", res, err)
 	}
 	cs.txn = nil
 }

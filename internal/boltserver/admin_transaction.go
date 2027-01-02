@@ -331,23 +331,6 @@ func (s *Server) selectCommandDatabase(cs *connState, query string) (command str
 	} else {
 		current = s.manager.CanonicalName(current)
 	}
-	if cs.inTransaction() && !inSystem {
-		canonical := name
-		if s.manager != nil {
-			canonical = s.manager.CanonicalName(name)
-		}
-		if cs.composite != nil && !strings.EqualFold(canonical, current) {
-			selected, err := s.selectGraphOfComposite(cs, name, command)
-			if err != nil {
-				return "", restore, err
-			}
-			return command, selected, nil
-		}
-		if !strings.EqualFold(canonical, current) || s.manager != nil && s.manager.IsRemoteAlias(name) {
-			return "", restore, errOtherDatabase
-		}
-		return command, restore, nil
-	}
 	if s.restricts(cs) {
 		if user, ok := s.sessionUser(cs); ok {
 			cs.roles = append(cs.roles[:0], user.Roles...) // another session may have changed them
@@ -361,6 +344,23 @@ func (s *Server) selectCommandDatabase(cs *connState, query string) (command str
 			return "", restore, s.databaseAccessDenied(cs, name)
 		}
 	}
+	if cs.inTransaction() && !inSystem {
+		canonical := name
+		if s.manager != nil {
+			canonical = s.manager.CanonicalName(name)
+		}
+		if !strings.EqualFold(canonical, current) {
+			if err := s.extendTransaction(cs); err != nil {
+				return "", restore, err
+			}
+			selected, err := s.selectGraph(cs, name)
+			if err != nil {
+				return "", restore, err
+			}
+			return command, selected, nil
+		}
+		return command, restore, nil
+	}
 	database := name
 	if s.manager != nil {
 		database = s.manager.FoldName(name)
@@ -369,14 +369,17 @@ func (s *Server) selectCommandDatabase(cs *connState, query string) (command str
 		if err := s.openGraph(cs, database, query); err != nil {
 			return "", restore, err
 		}
+		if cs.composite != nil && command != query {
+			selected, err := s.selectGraph(cs, database)
+			return command, selected, err
+		}
 	}
 	session := cs.database
 	cs.database = database
 	return command, func() { cs.database = session }, nil
 }
 
-// openGraph gives a transaction on system the graph that a query uses. It can
-// have one.
+// openGraph gives a transaction on system the graph that a query uses.
 func (s *Server) openGraph(cs *connState, name, query string) error {
 	if cs.adminTxn.view != nil {
 		return transactionTypeError(queryKind(query), "Administration command")
@@ -389,7 +392,7 @@ func (s *Server) openGraph(cs *connState, name, query string) error {
 	}
 	if cs.txn != nil {
 		if !strings.EqualFold(name, cs.txnDatabase) {
-			return errOtherDatabase
+			return s.extendTransaction(cs)
 		}
 		return nil
 	}
@@ -434,20 +437,23 @@ func (s *Server) commitOnGraph(cs *connState) (name string, err error) {
 	return cs.txnDatabase, database.CommitWorking(transaction)
 }
 
-// selectGraphOfComposite moves a transaction on a composite database to one of
-// its graphs for a command.
-func (s *Server) selectGraphOfComposite(cs *connState, name, command string) (restore func(), err error) {
+// extendTransaction lets the transaction use other databases too.
+func (s *Server) extendTransaction(cs *connState) (err error) {
+	if cs.composite == nil {
+		cs.composite, err = s.manager.ExtendTransaction(cs.txnDatabase, cs.txn, cs.txMetadata, cs.remoteBearerToken)
+	}
+	return err
+}
+
+// selectGraph moves a transaction on several databases to one of them for a
+// command.
+func (s *Server) selectGraph(cs *connState, name string) (restore func(), err error) {
 	if s.manager.IsRemoteAlias(name) {
 		return nil, errOtherDatabase
 	}
 	transaction, err := cs.composite.On(name)
 	if err != nil {
 		return nil, err
-	}
-	if !db.IsShowCommand(command) {
-		if err := cs.composite.StartChange(name); err != nil {
-			return nil, err
-		}
 	}
 	root, session := cs.txn, cs.database
 	cs.txn, cs.database = transaction, s.manager.CanonicalName(name)
