@@ -496,13 +496,11 @@ func (n *Node) status() status {
 		Version: n.self.Version, Addresses: addressesOf(n.self), Copies: map[string]copyStatus{},
 		Files: map[string]*consensus.Position{},
 	}
-	if system := n.systemMember(); system != nil {
-		own.Copies[systemGroup] = system.status(n.manager.CatalogState())
+	for id := range n.openCopies() {
+		own.Copies[id], _ = n.ownCopy(id)
 	}
-	for id, one := range n.openCopies() {
-		state := one.database.CopyState()
-		state.Online = one.visible.Load()
-		own.Copies[id] = one.member.status(state)
+	if system, open := n.ownCopy(systemGroup); open {
+		own.Copies[systemGroup] = system
 	}
 	n.mu.Lock()
 	for id := range current.Copies {
@@ -515,6 +513,28 @@ func (n *Node) status() status {
 	n.mu.Unlock()
 	maps.Copy(own.Copies, n.failedSeeds())
 	return own
+}
+
+// ownCopy describes a copy on this server, if it is open or could not get its
+// seed.
+func (n *Node) ownCopy(id string) (copyStatus, bool) {
+	if id == systemGroup {
+		system := n.systemMember()
+		if system == nil {
+			return copyStatus{}, false
+		}
+		return system.status(n.manager.CatalogState()), true
+	}
+	if failed, found := n.failedSeeds()[id]; found {
+		return failed, true
+	}
+	one := n.openCopies()[id]
+	if one == nil {
+		return copyStatus{}, false
+	}
+	state := one.database.CopyState()
+	state.Online = one.visible.Load()
+	return one.member.status(state), true
 }
 
 func (n *Node) notePeer(other status) {

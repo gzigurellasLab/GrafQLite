@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
 
@@ -169,5 +170,32 @@ func TestRoutingPoliciesOfTheCluster(t *testing.T) {
 		if _, err := s.ask(0, "neo4j", table(`{policy: '`+policy+`'}`)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", policy, err)
 		}
+	}
+}
+
+// A server that has stopped counts as live for some time. Until then, the
+// others must not say that it still takes the writes, as they have a new leader.
+func TestOnlyOneServerTakesTheWrites(t *testing.T) {
+	s := newTestServers(t, 3, 3)
+	s.withoutUsers = true
+	s.poll = 2 * time.Second
+	s.serveBolt()
+	s.startAll()
+	s.expect("neo4j", 3, countNodes, "[[0]]")
+	writers := `SHOW DATABASES YIELD name, address, writer WHERE writer AND name = 'neo4j' RETURN address`
+	var old []string
+	waitUntil(t, "writer", func() bool {
+		old, _ = s.ask(0, "system", writers)
+		return len(old) == 1
+	})
+	lost := slices.IndexFunc(s.addresses, func(a addresses) bool { return a.Bolt == old[0] })
+	s.stop(lost)
+	start := time.Now()
+	waitUntil(t, "another writer", func() bool {
+		now, err := s.ask((lost+1)%3, "system", writers)
+		return err == nil && len(now) == 1 && now[0] != old[0]
+	})
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the old writer is there for %v", took)
 	}
 }

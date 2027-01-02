@@ -31,12 +31,24 @@ func (n *Node) Live(server string) bool {
 
 // Copy returns what a server says about a copy.
 func (n *Node) Copy(server, id string) (db.CopyState, bool) {
-	from, live := n.livePeers()[server]
-	if server == n.currentState().Server {
-		from, live = n.status(), true
+	peers := n.livePeers()
+	own, here := n.ownCopy(id)
+	one, known := own, here
+	if server != n.currentState().Server {
+		one, known = peers[server].Copies[id]
 	}
-	one, known := from.Copies[id]
-	return one.State, live && known
+	// A leader that has stopped or lost the others does not say that it is one
+	// no longer.
+	deposed := func(other copyStatus) bool { return other.Leader != 0 && other.Term > one.Term }
+	if deposed(own) {
+		one.State.Leads = false
+	}
+	for _, peer := range peers {
+		if deposed(peer.Copies[id]) {
+			one.State.Leads = false
+		}
+	}
+	return one.State, known
 }
 
 // HasFiles tells whether a server has the files of a copy, also of one that is
