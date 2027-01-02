@@ -62,6 +62,7 @@ const (
 	azureAuthoritySetting   = "dbms.integrations.cloud_storage.azb.authority_endpoint"
 	defaultRouterSetting    = "dbms.routing.default_router"
 	clientRoutingSetting    = "dbms.routing.client_side.enforce_for_domains"
+	shuffleSetting          = "dbms.routing.load_balancing.shuffle_enabled"
 	readsOnPrimariesSetting = "dbms.routing.reads_on_primaries_enabled"
 	readsOnWritersSetting   = "dbms.routing.reads_on_writers_enabled"
 	routingTimeSetting      = "dbms.routing_ttl"
@@ -212,6 +213,10 @@ var generalSettings = []setting{
 		description: "Whether drivers also read from the primaries of a database that do not take its writes. Without secondaries, they always do."},
 	{name: readsOnWritersSetting, value: "false", valid: aBoolean, dynamic: true, used: true,
 		description: "Whether drivers also read from the server that takes the writes of a database. They always do if there is no other one."},
+	{name: "dbms.routing.load_balancing.plugin", value: "server_policies", valid: oneOf("server_policies"), used: true,
+		description: "What chooses the servers from which the clients of a cluster read: the routing policies in the settings " + policySettings + "<name>."},
+	{name: shuffleSetting, value: "true", valid: aBoolean, used: true,
+		description: "Whether each routing table of a cluster has its servers in another order."},
 	{name: routingTimeSetting, value: "5m", valid: aDuration("1s", time.Second), used: true,
 		description: "How long drivers use a routing table before they ask for the next one."},
 	{name: authEnabledSetting, value: "true", valid: aBoolean,
@@ -257,9 +262,11 @@ var generalSettings = []setting{
 }
 
 // settingNamed returns the setting with a name, or nil. The case of letters
-// does not matter.
+// only matters in the names of routing policies.
 func settingNamed(name string) *setting {
-	at := slices.IndexFunc(settings, func(s setting) bool { return strings.EqualFold(s.name, name) })
+	at := slices.IndexFunc(settings, func(s setting) bool {
+		return strings.EqualFold(s.name, name) && (s.name == name || !strings.HasPrefix(s.name, policySettings))
+	})
 	if at < 0 {
 		return nil
 	}
@@ -351,6 +358,7 @@ func SetAtStartup(assignment string) error {
 		return fmt.Errorf("expected NAME=VALUE, got %q", assignment)
 	}
 	name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+	addRoutingPolicy(name)
 	if valid, message := checkSetting(name, value); !valid {
 		return errors.New(message)
 	}
@@ -403,7 +411,7 @@ func MinimumPasswordLength() int { return integerSetting(passwordSetting) }
 
 // RoutingSettings says what the routing tables of a cluster contain.
 type RoutingSettings struct {
-	ByServer, ReadsOnPrimaries, ReadsOnWriters bool
+	ByServer, ReadsOnPrimaries, ReadsOnWriters, Shuffle bool
 }
 
 // CurrentRoutingSettings returns what holds for a client that has reached the
@@ -415,6 +423,7 @@ func CurrentRoutingSettings(host string) RoutingSettings {
 	})
 	return RoutingSettings{
 		ByServer:         !byClient && strings.EqualFold(settingNamed(defaultRouterSetting).current(), "SERVER"),
+		Shuffle:          strings.EqualFold(settingNamed(shuffleSetting).current(), "true"),
 		ReadsOnPrimaries: strings.EqualFold(settingNamed(readsOnPrimariesSetting).current(), "true"),
 		ReadsOnWriters:   strings.EqualFold(settingNamed(readsOnWritersSetting).current(), "true"),
 	}

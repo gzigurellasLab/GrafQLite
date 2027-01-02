@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"maps"
+	"math/rand/v2"
 	"net"
 	"slices"
 	"strings"
@@ -156,13 +157,17 @@ func (m *Manager) SystemStatuses(databases []DatabaseStatus) []DatabaseStatus {
 }
 
 // clusterRoutingTable returns where clients write to, read from, and ask for
-// the next table.
-func (m *Manager) clusterRoutingTable(name, clientAddress string) ([]map[string]any, error) {
+// the next table. A routing policy chooses from where they read.
+func (m *Manager) clusterRoutingTable(name, clientAddress, policyName string) ([]map[string]any, error) {
 	host, _, _ := net.SplitHostPort(clientAddress)
 	settings := cypher.CurrentRoutingSettings(host)
 	if settings.ByServer {
 		own := []any{clientAddress}
 		return []map[string]any{{"role": "ROUTE", "addresses": own}, {"role": "READ", "addresses": own}, {"role": "WRITE", "addresses": own}}, nil
+	}
+	policy, err := cypher.RoutingPolicyNamed(policyName)
+	if err != nil {
+		return nil, NewCommandError("Neo.ClientError.Procedure.ProcedureCallFailed", err.Error(), nil)
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -174,6 +179,7 @@ func (m *Manager) clusterRoutingTable(name, clientAddress string) ([]map[string]
 		id = database.ID
 	}
 	var writers, primaries, secondaries []string
+	var copies []cypher.RoutingCandidate
 	if database != nil {
 		for _, member := range database.Members {
 			state, _ := m.cluster.copyOn(member.Server, id)
@@ -181,15 +187,18 @@ func (m *Manager) clusterRoutingTable(name, clientAddress string) ([]map[string]
 			if !state.Online || index < 0 || m.topology.Servers[index].Address == "" || !m.cluster.isLive(member.Server) {
 				continue
 			}
-			address := m.topology.Servers[index].Address
+			address, role := m.topology.Servers[index].Address, "secondary"
 			switch {
 			case state.Leads:
+				role = "writer"
 				writers = append(writers, address)
 			case member.Primary:
+				role = "follower"
 				primaries = append(primaries, address)
 			default:
 				secondaries = append(secondaries, address)
 			}
+			copies = append(copies, cypher.RoutingCandidate{Address: address, Role: role, Tags: m.topology.Servers[index].Tags})
 		}
 	}
 	if m.topology.AccessModes[m.resolveNameLocked(name)] { // nobody takes writes
@@ -206,6 +215,21 @@ func (m *Manager) clusterRoutingTable(name, clientAddress string) ([]map[string]
 	}
 	if len(readers) == 0 || settings.ReadsOnWriters {
 		readers = slices.Concat(writers, readers)
+	}
+	if policy != nil {
+		readers = nil
+		for _, chosen := range policy.Choose(copies) {
+			readers = append(readers, chosen.Address)
+		}
+		if len(readers) == 0 {
+			return nil, NewCommandError("Neo.TransientError.General.DatabaseUnavailable",
+				"Unable to get a routing table for database '"+name+"' because the routing policy allows none of its servers", gqlstatus.New("08N09", name))
+		}
+	}
+	if settings.Shuffle {
+		for _, servers := range [][]string{readers, routers} {
+			rand.Shuffle(len(servers), func(i, j int) { servers[i], servers[j] = servers[j], servers[i] })
+		}
 	}
 	return []map[string]any{
 		{"role": "ROUTE", "addresses": anyValues(routers)},

@@ -779,7 +779,7 @@ func TestManagerRoutingTableUsesAllocationsAndConnectedLocalAddress(t *testing.T
 	if err := m.saveTopologyLocked(placement); err != nil {
 		t.Fatal(err)
 	}
-	ttl, servers, err := m.RoutingTable("analytics", "127.0.0.1:7687")
+	ttl, servers, err := m.RoutingTable("analytics", "127.0.0.1:7687", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -799,7 +799,7 @@ func TestManagerRoutingTableUsesAllocationsAndConnectedLocalAddress(t *testing.T
 	if err := m.Stop("analytics"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := m.RoutingTable("analytics", "127.0.0.1:7687"); err == nil {
+	if _, _, err := m.RoutingTable("analytics", "127.0.0.1:7687", ""); err == nil {
 		t.Fatal("routing table returned for an offline database")
 	}
 }
@@ -834,7 +834,7 @@ func TestManagerRoutingTableRejectsUnavailableConfiguredPrimary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := manager.RoutingTable("analytics", "ignored.client:7687"); err == nil || !strings.Contains(err.Error(), "no available enabled Bolt endpoint") {
+	if _, _, err := manager.RoutingTable("analytics", "ignored.client:7687", ""); err == nil || !strings.Contains(err.Error(), "no available enabled Bolt endpoint") {
 		t.Fatalf("routing table advertised unavailable primary: %v", err)
 	}
 }

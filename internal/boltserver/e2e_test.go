@@ -13167,7 +13167,7 @@ func TestNeo4jSchemeRoutesThroughManagedRemotePrimaryAndReplica(t *testing.T) {
 			t.Fatalf("stale replica health = %#v, want Unavailable", row[4])
 		}
 	}
-	if _, routes, err := primaryManager.RoutingTable("analytics", "127.0.0.1:7687"); err != nil {
+	if _, routes, err := primaryManager.RoutingTable("analytics", "127.0.0.1:7687", ""); err != nil {
 		t.Fatalf("route table with stale replica: %v", err)
 	} else if !reflect.DeepEqual(routes[1]["addresses"], []any{"127.0.0.1:7687"}) {
 		t.Fatalf("stale replica remains in READ routing: %#v", routes[1]["addresses"])
