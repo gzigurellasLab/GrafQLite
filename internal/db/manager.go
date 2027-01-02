@@ -272,7 +272,8 @@ func firstDatabaseName(store schemaStore, known map[string]string, offline map[s
 	if known[former] != "" || offline[former] {
 		return former, nil
 	}
-	return cypher.DefaultDatabaseName, persistDefaultName(store, cypher.DefaultDatabaseName, false)
+	name := cypher.FirstDatabaseName()
+	return name, persistDefaultName(store, name, false)
 }
 
 // persistDefaultName records the default database. A start creates it if it is

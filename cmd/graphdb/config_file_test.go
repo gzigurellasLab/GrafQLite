@@ -78,3 +78,24 @@ func TestReadConfigurationFile(t *testing.T) {
 		}
 	}
 }
+
+func TestFirstDatabaseOfACluster(t *testing.T) {
+	servers := newTestProcesses(t, 3, "initial.dbms.default_primaries_count=3", "initial.dbms.default_database=movies")
+	for _, server := range servers {
+		server.start()
+	}
+	servers[0].waitFor("system", `SHOW DEFAULT DATABASE YIELD name RETURN DISTINCT name`, "movies")
+	servers[1].waitFor("system", `SHOW DEFAULT DATABASE YIELD name RETURN DISTINCT name`, "movies")
+	for _, server := range servers {
+		server.kill()
+	}
+	for _, server := range servers { // the name stays, without the setting too
+		for at, argument := range server.args {
+			if strings.HasPrefix(argument, "initial.dbms.default_database=") {
+				server.args[at] = "initial.dbms.default_database=books"
+			}
+		}
+		server.start()
+	}
+	servers[1].waitFor("system", `SHOW DEFAULT DATABASE YIELD name RETURN DISTINCT name`, "movies")
+}

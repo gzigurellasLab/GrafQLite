@@ -232,12 +232,16 @@ func (m *Manager) readCatalogsLocked() error {
 	if err != nil {
 		return err
 	}
-	if catalogs.defaultName == "" {
-		catalogs.defaultName = cypher.DefaultDatabaseName
-	}
 	topology := topologyCatalog{DefaultPrimariesCount: 1, PropertyShardReplicas: 1, Allocator: "EQUAL_NUMBERS"}
 	if err := loadCatalog(m.catalogs, topologyCatalogFile, &topology); err != nil {
 		return fmt.Errorf("load the servers and copies of the cluster: %w", err)
+	}
+	switch {
+	case catalogs.defaultName != "":
+	case topology.Begun: // by a server without the setting for another name
+		catalogs.defaultName = cypher.DefaultDatabaseName
+	default:
+		catalogs.defaultName = cypher.FirstDatabaseName()
 	}
 	for i := range topology.Servers {
 		topology.Servers[i].Local = topology.Servers[i].ID == m.cluster.server

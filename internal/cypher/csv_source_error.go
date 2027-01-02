@@ -46,7 +46,7 @@ func briefCause(err error) string {
 // csvSourceError explains why a source cannot be read. Unlike Neo4j, it also
 // has the cause.
 func csvSourceError(source string, cause error) error {
-	if errors.As(cause, new(*CSVError)) || errors.As(cause, new(*memlimit.Error)) {
+	if errors.As(cause, new(*CSVError)) || errors.As(cause, new(*CSVSourceError)) || errors.As(cause, new(*memlimit.Error)) {
 		return cause
 	}
 	message := invalidCSVSource(source)

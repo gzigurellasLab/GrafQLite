@@ -443,16 +443,20 @@ func (m *Manager) BeginCluster() error {
 			_ = next.createDatabase(name, ClusterCreation{Primaries: primaries, Secondaries: secondaries}, m.cluster.isLive) // without enough servers, it gets fewer copies
 		}
 	}
-	if language := cypher.DefaultLanguage(); language != "" {
-		return m.changeClusterLocked(func() error {
+	return m.changeClusterLocked(func() error {
+		if name != cypher.DefaultDatabaseName {
+			if err := persistDefaultName(m.catalogs, name, false); err != nil {
+				return err
+			}
+		}
+		if language := cypher.DefaultLanguage(); language != "" {
 			m.defaultLanguages[name] = "CYPHER " + language
 			if err := saveCatalog(m.catalogs, defaultLanguagesCatalog, m.defaultLanguages); err != nil {
 				return err
 			}
-			return m.saveTopologyLocked(next)
-		})
-	}
-	return m.saveTopologyLocked(next)
+		}
+		return m.saveTopologyLocked(next)
+	})
 }
 
 // HasBegun tells whether BeginCluster was called.

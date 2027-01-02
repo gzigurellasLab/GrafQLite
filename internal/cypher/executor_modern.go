@@ -143,6 +143,9 @@ func openCSVSource(source string, access LoadCSVAccess) (io.Reader, func(), erro
 			return response, nil
 		})
 	}
+	if settingNamed(fileURLSetting).current() != "true" {
+		return nil, func() {}, &CSVSourceError{source, fmt.Sprintf("Cannot load from URL '%s': configuration property '%s' is false", source, fileURLSetting), nil}
+	}
 	path := source
 	if parsed, err := url.Parse(path); err == nil && parsed.Scheme == "file" && parsed.Opaque == "" {
 		if parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {

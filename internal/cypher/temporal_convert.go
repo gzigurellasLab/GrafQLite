@@ -50,6 +50,10 @@ func temporalFrom(function string, value any) (any, error) {
 	if isDate && function != "date" {
 		return nil, noTime(function, value)
 	}
+	if zoned := function == "datetime" || function == "time"; zoned && !isZonedTemporal(value) {
+		here := reinterpretWallClock(*source, defaultZone(function))
+		source = &here
+	}
 	switch function {
 	case "date":
 		return dateValue(*source), nil

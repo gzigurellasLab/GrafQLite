@@ -191,7 +191,7 @@ func temporalFromMap(c *EvalCtx, function string, m map[string]any) (any, error)
 		source = selectedTime.zone
 	}
 	if source == nil || function == "localdatetime" || function == "localtime" {
-		source = time.UTC
+		source = defaultZone(function)
 	}
 	year, month, day := date.Date()
 	result := neo4jWallClockDate(year, month, day, hour, minute, second, nanosecond, source)
@@ -199,6 +199,20 @@ func temporalFromMap(c *EvalCtx, function string, m map[string]any) (any, error)
 		result = result.In(zone)
 	}
 	return temporalNow(function, result), nil
+}
+
+// defaultZone is the zone of the values of a function such as datetime that name
+// none: that of the setting. A TIME has the offset that the zone has now.
+func defaultZone(function string) *time.Location {
+	zone := knownZone(settingNamed(timeZoneSetting).startup)
+	switch {
+	case zone == nil || function != "datetime" && function != "time":
+		return time.UTC
+	case function == "time":
+		_, offset := time.Now().In(zone).Zone()
+		return fixedZone(offset)
+	}
+	return zone
 }
 
 func fixedZone(offset int) *time.Location {
@@ -239,7 +253,7 @@ func (f temporalFields) selected(function string, zone *time.Location) (*time.Ti
 			return nil, nil, unselectable("datetime", f.get(epoch))
 		}
 		if zone == nil {
-			zone = time.UTC
+			zone = defaultZone("datetime")
 		}
 		instant := time.UnixMilli(number)
 		if epoch == "epochSeconds" {

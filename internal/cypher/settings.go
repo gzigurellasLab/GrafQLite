@@ -6,6 +6,7 @@ import (
 	"math"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,6 +41,9 @@ const (
 	legacyQuotesSetting     = "db.import.csv.legacy_quote_escaping"
 	analyzerSetting         = "db.index.fulltext.default_analyzer"
 	lockTimeSetting         = "dbms.security.auth_lock_time"
+	timeZoneSetting         = "db.temporal.timezone"
+	fileURLSetting          = "dbms.security.allow_csv_import_from_file_urls"
+	firstDatabaseSetting    = "initial.dbms.default_database"
 	maxFailedSetting        = "dbms.security.auth_max_failed_attempts"
 	loggedLoginsSetting     = "dbms.security.log_successful_authentication"
 	passwordSetting         = "dbms.security.auth_minimum_password_length"
@@ -84,6 +88,10 @@ var (
 	aText    = validValues{"A string.", func(string) bool { return true }}
 	analyzer = validValues{"A string.", fulltext.IsAnalyzer}
 
+	aTimeZone     = validValues{"The name or the offset of a time zone.", func(value string) bool { return knownZone(value) != nil }}
+	aDatabaseName = validValues{"The name of a database: letters, digits, dots, and hyphens, between 3 and 63 characters, not beginning with system.", func(value string) bool {
+		return databaseNameRE.MatchString(value) && !strings.HasPrefix(strings.ToLower(value), "system")
+	}}
 	databaseNames = validValues{"A comma-separated set of names of databases, without system.", func(value string) bool {
 		return !slices.ContainsFunc(namesIn(value), func(name string) bool {
 			return name == "" || strings.EqualFold(name, "system") || strings.ContainsFunc(name, unicode.IsSpace)
@@ -235,6 +243,12 @@ var generalSettings = []setting{
 		description: "Whose attributes of users auth rules and property rules can read: native for the tags of users, and oidc-NAME for the claims in a token. Without one, the server does not evaluate auth rules."},
 	{name: lockTimeSetting, value: "5s", valid: aDuration("0s", 0), used: true,
 		description: "How long a user cannot log in after too many wrong passwords in a row."},
+	{name: timeZoneSetting, value: "Z", valid: aTimeZone, used: true,
+		description: "The time zone of the values of datetime() and time() that name none, such as Europe/Rome or +02:00."},
+	{name: fileURLSetting, value: "true", valid: aBoolean, used: true,
+		description: "Whether LOAD CSV can read files of the server."},
+	{name: firstDatabaseSetting, value: DefaultDatabaseName, valid: aDatabaseName, used: true,
+		description: "The name of the default database that the first start creates. Later, dbms.setDefaultDatabase changes it."},
 	{name: maxFailedSetting, value: "3", valid: anInteger("0", 0), used: true,
 		description: "The number of wrong passwords in a row after which a user cannot log in for a time. 0 stands for no limit."},
 	{name: loggedLoginsSetting, value: "true", valid: aBoolean, used: true,
@@ -397,6 +411,13 @@ func SetAtStartup(assignment string) error {
 func integerSetting(name string) int {
 	number, _ := strconv.Atoi(settingNamed(name).current())
 	return number
+}
+
+var databaseNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{2,62}$`)
+
+// FirstDatabaseName is the name of the default database of a new server.
+func FirstDatabaseName() string {
+	return strings.ToLower(settingNamed(firstDatabaseSetting).atStartup())
 }
 
 // LoginLimit returns how many wrong passwords in a row lock a user, or 0 if

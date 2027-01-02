@@ -202,7 +202,7 @@ func parseTemporalText(function, text string) (any, error) {
 		return DateTimeValue{t: instant}, nil
 	}
 	if zone == nil {
-		zone = time.UTC
+		zone = defaultZone(function)
 	}
 	return temporalNow(function, atOffset(wall, zone)), nil
 }

@@ -30,7 +30,7 @@ func fnTemporalClock(ctx *EvalCtx, name string, args []any) (any, error) {
 	case strings.HasSuffix(name, ".transaction"):
 		now = ctx.txNow
 	case strings.HasSuffix(name, ".realtime"):
-		now = time.Now().UTC()
+		now = time.Now().In(defaultZone("datetime"))
 	}
 	if len(args) == 1 {
 		if args[0] == nil {

@@ -347,7 +347,7 @@ func temporalFromPattern(function, text, pattern string) (any, error) {
 	}
 	zone := moment.zone
 	if zone == nil {
-		zone = time.UTC
+		zone = defaultZone(function)
 	}
 	switch {
 	case function == "time" && moment.offset != nil:
