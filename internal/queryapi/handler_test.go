@@ -141,7 +141,7 @@ func TestPlainValues(t *testing.T) {
 		"UNWIND range(1, 3) AS i RETURN i": `"i"],"values":[[1],[2],[3]]},"queryType":"r"`,
 		"CREATE (:C)":                      `],"values":[]},"queryType":"w"`,
 		"CREATE (n:C) RETURN 1 AS x":       `"x"],"values":[[1]]},"queryType":"rw"`,
-		"MATCH (n:None) RETURN n":          `"n"],"values":[]},"queryType":"r"`,
+		"MATCH (n:B {w: 1}) RETURN n":      `"n"],"values":[]},"queryType":"r"`,
 		"CREATE INDEX FOR (n:C) ON (n.i)":  `],"values":[]},"queryType":"s"`,
 	} {
 		api.want(query, api.query(statement(query)), 202, `{"data":{"fields":[`+want+`,"bookmarks":["B"]}`)

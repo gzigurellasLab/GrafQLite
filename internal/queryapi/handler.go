@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -204,13 +203,13 @@ func (r request) answer(w http.ResponseWriter, s *session, work work, end ending
 	w.Header().Set("Content-Type", r.wanted.contentType)
 	w.WriteHeader(http.StatusAccepted)
 	out := bufio.NewWriterSize(w, 32*1024)
-	writeResult(out, s, fields, r.wanted.value, end)
+	writeResult(out, s, fields, work, r.wanted.value, end)
 	_ = out.Flush()
 }
 
 // writeResult writes the rows as they come and then what the server says about
 // them. An error can come after some rows.
-func writeResult(out *bufio.Writer, s *session, fields []any, value appendValue, end ending) {
+func writeResult(out *bufio.Writer, s *session, fields []any, work work, value appendValue, end ending) {
 	text, _ := appendList([]byte(`{"data":{"fields":`), fields, plain)
 	text = append(text, `,"values":[`...)
 	for first := true; ; first = false {
@@ -226,7 +225,11 @@ func writeResult(out *bufio.Writer, s *session, fields []any, value appendValue,
 			if err != nil {
 				text = appendErrors(append(text, `]},"errors":`...), err)
 			} else {
-				text = append(appendSummary(append(text, `]}`...), summary), last...)
+				text, err = appendSummary(append(text, `]}`...), summary, work, value)
+				if err != nil {
+					text = appendErrors(append(text, `,"errors":`...), err)
+				}
+				text = append(text, last...)
 			}
 			_, _ = out.Write(append(text, '}'))
 			return
@@ -253,19 +256,6 @@ func appendRow(text []byte, row []any, value appendValue) ([]byte, error) {
 		}
 	}
 	return append(text, ']'), nil
-}
-
-func appendSummary(text []byte, summary map[string]any) []byte {
-	if kind := textOf(summary["type"]); kind != "" {
-		text = append(text, `,"queryType":`...)
-		text = appendText(text, kind)
-	}
-	for _, time := range []struct{ name, key string }{{"resultAvailableAfter", "t_first"}, {"resultConsumedAfter", "t_last"}} {
-		milliseconds, _ := summary[time.key].(int64)
-		text = append(text, `,"`+time.name+`":`...)
-		text = strconv.AppendInt(text, milliseconds, 10)
-	}
-	return text
 }
 
 func appendBookmark(text []byte, bookmark string) []byte {
