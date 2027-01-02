@@ -24,7 +24,8 @@ type status struct {
 	Cluster   string                `json:"cluster,omitempty"`
 	Primary   bool                  `json:"primary"` // may found a cluster and decide about its catalogs
 	Promise   *promise              `json:"promise,omitempty"`
-	Copies    map[string]copyStatus `json:"copies,omitempty"` // by the name of the group
+	Copies    map[string]copyStatus `json:"copies,omitempty"` // the open ones by the name of the group
+	Files     []string              `json:"files,omitempty"`  // the IDs of all copies on disk
 }
 
 type copyStatus struct {

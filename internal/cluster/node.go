@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -88,7 +90,8 @@ type catalogs struct {
 	system    *db.ClusterDatabase // nil if this server does not have the catalogs yet
 	servers   []db.ManagedServer
 	databases map[string]*db.ClusterDatabase
-	begun     bool // the cluster has had enough servers
+	dumps     map[string]string // see db.Manager.ClusterDumps
+	begun     bool              // the cluster has had enough servers
 }
 
 // database finds a database by its ID.
@@ -191,7 +194,7 @@ func poke(wake chan struct{}) {
 func (n *Node) readCatalogs() {
 	n.catalogs.Store(&catalogs{
 		system: n.manager.ClusterCatalogs(), servers: n.manager.ClusterServers(), databases: n.manager.ClusterDatabases(),
-		begun: n.manager.HasBegun(),
+		dumps: n.manager.ClusterDumps(), begun: n.manager.HasBegun(),
 	})
 	poke(n.wake)
 }
@@ -416,6 +419,7 @@ func (n *Node) status() status {
 	own := status{
 		Server: current.Server, Cluster: current.Cluster, Primary: n.config.Primary, Promise: current.Promise,
 		Version: n.self.Version, Addresses: addressesOf(n.self), Copies: map[string]copyStatus{},
+		Files: slices.Sorted(maps.Keys(current.Copies)),
 	}
 	if system := n.systemMember(); system != nil {
 		own.Copies[systemGroup] = system.status(n.manager.CatalogState())

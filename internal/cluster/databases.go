@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"sync/atomic"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/consensus"
@@ -37,6 +38,33 @@ func (n *Node) Copy(server, id string) (db.CopyState, bool) {
 	return one.State, live && known
 }
 
+// HasFiles tells whether a server has the files of a copy, also of one that is
+// not open.
+func (n *Node) HasFiles(server, id string) bool {
+	if server == n.currentState().Server {
+		return n.currentState().Copies[id] != 0
+	}
+	return slices.Contains(n.livePeers()[server].Files, id)
+}
+
+// forgetDumps removes the dumps from the catalogs that no server has to write
+// anymore.
+func (n *Node) forgetDumps(catalogs *catalogs) error {
+	var done []string
+	for id := range catalogs.dumps {
+		if !slices.ContainsFunc(catalogs.servers, func(server db.ManagedServer) bool {
+			return n.HasFiles(server.ID, id) || !n.Live(server.ID)
+		}) {
+			done = append(done, id)
+		}
+	}
+	if len(done) == 0 {
+		return nil
+	}
+	defer n.readCatalogs()
+	return n.manager.ForgetDumps(done)
+}
+
 // openCopies returns the open copies by their IDs.
 func (n *Node) openCopies() map[string]*databaseCopy {
 	n.mu.Lock()
@@ -62,7 +90,7 @@ func (n *Node) updateCopies(ctx context.Context) error {
 				continue // the others can still need its confirmation
 			}
 		}
-		failures = append(failures, n.removeCopy(id))
+		failures = append(failures, n.removeCopy(id, catalogs.dumps[id]))
 	}
 	for name, database := range catalogs.databases {
 		member, here := database.On(own.Server)
@@ -77,6 +105,9 @@ func (n *Node) updateCopies(ctx context.Context) error {
 			}
 		case here && !database.Stopped:
 			n.showCopy(one, database)
+			if one.visible.Load() && one.member.leads() {
+				failures = append(failures, n.manager.ApplyOptions(name, one.database))
+			}
 		case one != nil:
 			failures = append(failures, n.closeCopy(one))
 		}
@@ -147,10 +178,16 @@ func (n *Node) closeCopy(one *databaseCopy) error {
 	return errors.Join(one.member.close(), one.database.Close())
 }
 
-// removeCopy removes what this server has of a database.
-func (n *Node) removeCopy(id string) error {
+// removeCopy removes what this server has of a database. With a name, it writes
+// a dump before.
+func (n *Node) removeCopy(id, dump string) error {
 	if one := n.openCopies()[id]; one != nil {
 		if err := n.closeCopy(one); err != nil {
+			return err
+		}
+	}
+	if dump != "" {
+		if err := n.manager.DumpCopy(id, dump); err != nil {
 			return err
 		}
 	}
@@ -214,6 +251,9 @@ func (n *Node) updateDatabases() error {
 		}
 		defer n.readCatalogs()
 		return n.manager.BeginCluster()
+	}
+	if err := n.forgetDumps(catalogs); err != nil {
+		return err
 	}
 	var formed []string
 	states := []status{n.status()}

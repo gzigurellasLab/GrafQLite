@@ -34,9 +34,6 @@ func resolveDatabaseCommand(command *cypher.DatabaseCommand, params cypher.Param
 	if c.primaries, c.secondaries, err = command.Topology(params); err != nil {
 		return nil, err
 	}
-	if c.primaries >= 0 && c.primaries != 1 {
-		return nil, fmt.Errorf("requested database topology requires %d primary allocation(s); this runtime supports one primary", c.primaries)
-	}
 	if c.options, err = command.Options(params); err != nil {
 		return nil, err
 	}
@@ -123,6 +120,9 @@ func (s *Server) changeDatabase(requester *connState, c *databaseCommand) error 
 	if s.manager == nil {
 		return errNoCatalog
 	}
+	if err := c.checkTopology(s.manager); err != nil {
+		return err
+	}
 	if c.Verb != "CREATE" && !s.manager.Exists(c.name) && s.manager.HasDatabase(c.name) {
 		c.name = s.manager.CanonicalName(c.name) // the other name of the default database
 	}
@@ -146,6 +146,14 @@ func (s *Server) changeDatabase(requester *connState, c *databaseCommand) error 
 		return s.manager.Stop(c.name, requesterBearerToken(requester))
 	}
 	return s.alterDatabase(c)
+}
+
+// checkTopology returns an error if only a cluster can do the command.
+func (c *databaseCommand) checkTopology(manager *db.Manager) error {
+	if c.primaries >= 0 && c.primaries != 1 && !manager.InCluster() {
+		return fmt.Errorf("requested database topology requires %d primary allocation(s); this runtime supports one primary", c.primaries)
+	}
+	return nil
 }
 
 // checkLimit returns an error if the command adds a database to these ones, and
@@ -179,7 +187,33 @@ func validateDatabaseOptions(options map[string]any) error {
 	return nil
 }
 
+// createInCluster creates a database, in place of an older one if the command
+// says so.
+func (s *Server) createInCluster(c *databaseCommand) error {
+	if c.seed != "" {
+		return fmt.Errorf("a database in a cluster cannot start from an archive yet")
+	}
+	if c.Replace && s.manager.IsCompositeDatabase(c.name) {
+		if err := s.manager.DropComposite(c.name, true); err != nil {
+			return err
+		}
+	}
+	_, primaries, secondaries, _, _, _ := s.manager.TopologyGraphConfig()
+	if c.HasTopology() {
+		primaries, secondaries = max(c.primaries, 1), max(c.secondaries, 0)
+		if c.primaries == 0 {
+			primaries = 0 // an error
+		}
+	}
+	return s.manager.CreateInCluster(db.ClusterCreation{
+		Name: c.name, Primaries: primaries, Secondaries: secondaries, Language: defaultLanguageOf(c), Options: c.options, Replace: c.Replace,
+	})
+}
+
 func (s *Server) createDatabase(c *databaseCommand) error {
+	if s.manager.InCluster() && !c.Composite {
+		return s.createInCluster(c)
+	}
 	if c.seed != "" {
 		if err := s.manager.ValidateSeedArchive(c.seed); err != nil {
 			return err
@@ -270,7 +304,7 @@ func (s *Server) alterDatabase(c *databaseCommand) error {
 		}
 	}
 	if c.HasTopology() {
-		if err := s.manager.SetDatabaseTopology(c.name, 1, max(c.secondaries, 0)); err != nil {
+		if err := s.manager.SetDatabaseTopology(c.name, cmp.Or(max(c.primaries, 0), 1), max(c.secondaries, 0)); err != nil {
 			return err
 		}
 	}

@@ -18,6 +18,9 @@ type ClusterView interface {
 	// Copy returns the state of a copy that a server has. The catalogs have the
 	// ID CatalogCopy.
 	Copy(server, id string) (CopyState, bool)
+	// HasFiles tells whether a server has the files of a copy, also of one that
+	// is not open.
+	HasFiles(server, id string) bool
 }
 
 // CatalogCopy is the ID of the copies of the catalogs.
@@ -65,7 +68,7 @@ func (m *Manager) clusterStatusesLocked(status DatabaseStatus, database *Cluster
 			one.stop()
 			one.Role, one.CurrentStatus = "unknown", "stopping"
 		default:
-			one.Role, one.Writer = "secondary", state.Leads
+			one.Role, one.Writer = "secondary", state.Leads && !status.ReadOnly
 			if member.Primary {
 				one.Role = "primary"
 				status.Primaries++
@@ -158,6 +161,9 @@ func (m *Manager) clusterRoutingTable(name, clientAddress string) ([]map[string]
 				secondaries = append(secondaries, address)
 			}
 		}
+	}
+	if m.topology.AccessModes[m.resolveNameLocked(name)] { // nobody takes writes
+		primaries, writers = slices.Concat(primaries, writers), nil
 	}
 	routers := slices.Concat(writers, primaries, secondaries)
 	readers := secondaries
