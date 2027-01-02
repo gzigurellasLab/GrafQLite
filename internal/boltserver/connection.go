@@ -39,6 +39,10 @@ func (s *Server) serve(conn net.Conn, relayed bool) {
 		relayed:       relayed,
 	}
 	cs.database = s.homeDatabase(cs)
+	if !relayed {
+		s.activity.opened.Add(1)
+		defer s.activity.closed.Add(1)
+	}
 	defer s.unregisterConnection(cs.connectionID)
 	defer func() {
 		if cs.remoteTxn != nil {
@@ -58,6 +62,9 @@ func (s *Server) serve(conn net.Conn, relayed bool) {
 	s.registerConnection(cs)
 
 	cs.inbox = newInbox()
+	if !relayed {
+		cs.inbox.received = &s.activity.received
+	}
 	defer cs.inbox.close()
 	go cs.inbox.read(r)
 	loggedIn := false
@@ -77,7 +84,7 @@ func (s *Server) serve(conn net.Conn, relayed bool) {
 			s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "Bolt message must be a PackStream structure")
 			continue
 		}
-		if !s.dispatchMessage(w, cs, ps, msg) {
+		if !s.activity.handle(cs, func() bool { return s.dispatchMessage(w, cs, ps, msg) }) {
 			return
 		}
 		if now := cs.authenticated(); now != loggedIn {

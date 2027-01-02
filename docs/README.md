@@ -10,6 +10,7 @@ deeper operational and verification detail.
 For user-facing workflows, start with the [getting started
 guide](getting-started.md). The focused [CLI reference](cli.md),
 [serving and web editor guide](serving.md), [guide for clusters](clustering.md),
+[metrics for monitoring](metrics.md),
 [HTTP API](http-api.md), [MCP integration guide](integrations/mcp.md),
 and [Go SDK guide](sdk.md) cover the main ways to use GrafQLite without reading
 the developer contracts first.
@@ -502,8 +503,8 @@ claim those runtime guarantees. The architecture must preserve an optional
 multi-file path for future sharding or HA without changing the standalone
 single-file contract. Before such a runtime is claimed, it needs explicit
 placement/ownership, replication consistency and fencing, recovery, and RPO/RTO
-contracts; the current catalog is not that runtime. JMX/JVM metrics describe a
-separate Neo4j-specific runtime surface.
+contracts; the current catalog is not that runtime. JMX is a separate
+Neo4j-specific runtime surface; [Prometheus](metrics.md) can read the metrics.
 
 Operational introspection includes `SHOW DATABASES`, `SHOW PROCEDURES`, the
 index/constraint schema views, and `CALL db.info()`, `CALL dbms.info()`,

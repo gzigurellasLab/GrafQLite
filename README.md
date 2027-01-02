@@ -76,6 +76,7 @@ configuration and the available tools.
   operations.
 - [Serving and web editor](docs/serving.md): Bolt, browser access,
   authentication, TLS, and database catalogs.
+- [Metrics](docs/metrics.md): how the server is doing, for Prometheus.
 - [Running a cluster](docs/clustering.md): several servers with copies of the
   same databases.
 - [MCP integration](docs/integrations/mcp.md): stdio setup and client

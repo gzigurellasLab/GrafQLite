@@ -356,6 +356,12 @@ It has the logins, the administration commands with their errors, and the
 requests that were refused because the user lacks a privilege. In `[neo4j:ann]`,
 the user `neo4j` impersonates the user `ann`.
 
+## Metrics
+
+With `--setting server.metrics.prometheus.enabled=true`, Prometheus can read how
+many connections, transactions, and queries there are, and much more. See
+[Metrics](metrics.md).
+
 ## Database catalogs
 
 `serve-root` serves a directory of named databases:

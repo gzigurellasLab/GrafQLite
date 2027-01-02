@@ -46,10 +46,7 @@ func (s *Server) openTransaction(cs *connState) {
 
 // closeTransaction forgets the state that ends with an explicit transaction.
 func (cs *connState) closeTransaction() {
-	if cs.transactionEnded != nil {
-		cs.transactionEnded()
-		cs.transactionEnded = nil
-	}
+	cs.endCount()
 	if cs.transactionLogged != nil {
 		cs.transactionLogged()
 		cs.transactionLogged = nil

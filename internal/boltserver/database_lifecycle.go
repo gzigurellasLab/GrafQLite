@@ -181,6 +181,7 @@ func (s *Server) enqueueDatabaseJob(database, databaseType, requested, state str
 				_ = s.manager.FinishDatabaseLifecycleStatus(database, job.id, job.err.Error())
 			}
 		}
+		s.activity.commandEnded(state, job.err)
 		s.lifecycleMu.Lock()
 		if current, exists := s.lifecycleStates[database]; exists && current.jobID == job.id {
 			if job.err != nil {

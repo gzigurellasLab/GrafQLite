@@ -150,6 +150,7 @@ type Server struct {
 	usersMu                sync.RWMutex
 	logins                 loginLimit
 	transactions           openTransactions
+	activity               serverActivity
 	usersPath              string
 	sharedUsers            *db.SharedEntry // instead of the path in a cluster
 	loadError              error           // the stored users cannot be read

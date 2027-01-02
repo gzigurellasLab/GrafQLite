@@ -25,6 +25,7 @@ type inbox struct {
 	// interrupts counts the waiting messages that stop those before them, and
 	// the end of the connection.
 	interrupts atomic.Int32
+	received   *atomic.Int64 // counts the messages, or nil
 }
 
 func newInbox() *inbox {
@@ -48,6 +49,9 @@ func (b *inbox) read(r *bufio.Reader) {
 		}
 		if len(message) == 0 {
 			continue // keeps the connection open
+		}
+		if b.received != nil {
+			b.received.Add(1)
 		}
 		if isMessage(message, msgReset) {
 			b.interrupts.Add(1)

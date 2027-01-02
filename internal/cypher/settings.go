@@ -154,7 +154,7 @@ func aByteSize(minimum string, least float64) validValues {
 	}}
 }
 
-var settings = slices.Concat(generalSettings, loginSettings, allDirectorySettings, boltPolicySettings, clusterSettings)
+var settings = slices.Concat(generalSettings, loginSettings, allDirectorySettings, allMetricsSettings, boltPolicySettings, clusterSettings)
 
 var generalSettings = []setting{
 	{name: "db.checkpoint", value: "PERIODIC", valid: oneOf("PERIODIC", "CONTINUOUS", "VOLUME", "VOLUMETRIC"),

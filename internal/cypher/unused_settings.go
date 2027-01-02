@@ -195,16 +195,10 @@ server.metrics.csv.interval
 server.metrics.csv.rotation.compression
 server.metrics.csv.rotation.keep_number
 server.metrics.csv.rotation.size
-server.metrics.deny_filter
-server.metrics.enabled
-server.metrics.filter
 server.metrics.graphite.enabled
 server.metrics.graphite.interval
 server.metrics.graphite.server
 server.metrics.jmx.enabled
-server.metrics.prefix
-server.metrics.prometheus.enabled
-server.metrics.prometheus.endpoint
 server.panic.shutdown_on_panic
 server.queryapi.transaction_idle_timeout
 server.split_archive.part_size

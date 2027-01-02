@@ -295,9 +295,8 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		err = s.checkBookmark(cs)
 	}
 	if err == nil && implicitTransaction {
-		var ended func()
-		if ended, err = s.transactions.add(s.sessionDatabaseName(cs)); err == nil {
-			defer ended()
+		if cs.transaction, err = s.transactions.add(s.sessionDatabaseName(cs)); err == nil {
+			defer cs.endImplicit()
 		}
 	}
 	if err != nil {
@@ -327,6 +326,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	}
 	cs.failure, cs.failureCode = "", ""
 	defer s.queryLog.started(cs, s.sessionDatabaseName(cs))()
+	defer s.countQuery(cs, query)()
 	defer s.securityLog.executed(cs)
 	cs.queryProgress = &cypher.QueryProgress{}
 	cs.running = true
@@ -701,6 +701,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			return true
 		}
 		cs.startTransaction()
+		cs.failureCode = ""
 		if !s.receiveBookmarks(w, cs, fieldAt(ps, 0), "") {
 			return true
 		}
@@ -721,7 +722,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			err = s.checkBookmark(cs)
 		}
 		if err == nil {
-			cs.transactionEnded, err = s.transactions.add(s.sessionDatabaseName(cs))
+			cs.transaction, err = s.transactions.add(s.sessionDatabaseName(cs))
 		}
 		if err != nil {
 			cs.txMetadata = nil
@@ -816,6 +817,7 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			return true
 		}
 		if cs.txn == nil {
+			cs.transaction.commit()
 			cs.closeTransaction()
 			cs.txMetadata = nil
 			s.clearBoltImpersonation(cs)
@@ -823,6 +825,11 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 		}
 		if cs.txn != nil {
 			name, err := s.commitOnGraph(cs)
+			if err == nil {
+				cs.transaction.commit()
+			} else {
+				cs.failureCode = boltErrorCode(err)
+			}
 			cs.closeTransaction()
 			cs.txMetadata = nil
 			s.clearBoltImpersonation(cs)
