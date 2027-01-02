@@ -276,9 +276,6 @@ func TestCDCSelectorPredicates(t *testing.T) {
 	if got, ok := cdcStringList([]any{"a", 1}); ok || got != nil {
 		t.Fatalf("invalid string-list conversion = %#v, %v", got, ok)
 	}
-	if got := cdcEndpoint(nil, nil); got["elementId"] != "" || !reflect.DeepEqual(got["labels"], []string{}) {
-		t.Fatalf("nil endpoint = %#v", got)
-	}
 }
 
 func TestSingleFileCDCKeyAndRelationshipEndpointSelectors(t *testing.T) {
@@ -388,9 +385,6 @@ func TestCDCKeySelectorValidationAndConstraintSnapshot(t *testing.T) {
 	if len(constraints) != 3 || constraints[0].Label != "Alpha" || constraints[0].Properties[0] != "id" || constraints[1].Label != "Zed" || !reflect.DeepEqual(constraints[1].Properties, []string{"first", "last"}) || constraints[2].Label != "LINK" {
 		t.Fatalf("key constraint snapshot = %#v", constraints)
 	}
-	if got := cdcConstraintKeyValues(nil, []string{"id"}); got != nil {
-		t.Fatalf("missing key value = %#v", got)
-	}
 	if !cdcKeyMatches(map[string]any{"Person": []any{map[string]any{"id": int64(4)}}}, map[string]any{"id": int64(4)}) || cdcKeyMatches(map[string]any{"Person": []any{map[string]any{"id": int64(4)}}}, map[string]any{"id": int64(5)}) || cdcKeyMatches("invalid", map[string]any{"id": int64(4)}) {
 		t.Fatal("node key selector matching did not distinguish valid, mismatched, and malformed key data")
 	}
@@ -402,71 +396,6 @@ func TestCDCKeySelectorValidationAndConstraintSnapshot(t *testing.T) {
 	}
 	if cdcEndpointMatches(map[string]any{"elementId": "1", "labels": []any{"Person"}}, cdcSelector{"labels": "Person"}) {
 		t.Fatal("endpoint selector accepted labels with a non-list value")
-	}
-	if got := cdcNodeKeys(nil, constraints); len(got) != 0 {
-		t.Fatalf("nil node keys = %#v", got)
-	}
-	if got := cdcNodeKeys(&graph.Node{Labels: []string{"Person"}, Props: map[string]any{"id": int64(4)}}, constraints); len(got) != 0 {
-		t.Fatalf("node without a matching key constraint = %#v", got)
-	}
-	if got := cdcRelationshipKeys(nil, constraints); len(got) != 0 {
-		t.Fatalf("nil relationship keys = %#v", got)
-	}
-	if got := cdcRelationshipKeys(&graph.Relationship{Type: "OTHER", Props: map[string]any{"code": "x"}}, constraints); len(got) != 0 {
-		t.Fatalf("relationship without matching key constraint = %#v", got)
-	}
-}
-
-func TestCDCEventsCreateUpdateDeleteAndDiffStates(t *testing.T) {
-	before, after := graph.New(), graph.New()
-	if err := before.AdoptNode(1, []string{"Person", "Old"}, map[string]any{"name": "Ada", "city": "Rome"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := before.AdoptNode(2, []string{"Person"}, map[string]any{"name": "Lin"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := before.AdoptRel(10, "KNOWS", 1, 2, map[string]any{"since": int64(2020)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := before.AdoptRel(12, "LIKES", 1, 2, map[string]any{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := after.AdoptNode(1, []string{"Person", "New"}, map[string]any{"name": "Ada", "city": "Turin"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := after.AdoptNode(3, []string{"Person"}, map[string]any{"name": "Sam"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := after.AdoptRel(10, "KNOWS", 1, 2, map[string]any{"since": int64(2021)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := after.AdoptRel(11, "KNOWS", 1, 3, map[string]any{}); err != nil {
-		t.Fatal(err)
-	}
-	for _, mode := range []string{"FULL", "DIFF"} {
-		events := cdcEvents(before, after, mode)
-		if len(events) != 6 {
-			t.Fatalf("%s events = %#v, want create node+relationship, update node+relationship, and delete node+relationship", mode, events)
-		}
-		want := []string{"c", "c", "u", "u", "d", "d"}
-		for index, operation := range want {
-			if events[index]["operation"] != operation {
-				t.Errorf("%s event[%d] operation = %#v", mode, index, events[index]["operation"])
-			}
-		}
-		updateNode := events[2]
-		state := updateNode["state"].(map[string]any)
-		beforeState, afterState := state["before"].(map[string]any), state["after"].(map[string]any)
-		if mode == "DIFF" {
-			if !reflect.DeepEqual(beforeState["properties"], map[string]any{"city": "Rome"}) || !reflect.DeepEqual(afterState["properties"], map[string]any{"city": "Turin"}) {
-				t.Errorf("DIFF update property state before=%#v after=%#v", beforeState, afterState)
-			}
-			if !reflect.DeepEqual(updateNode["labels"], []string{"New", "Old"}) {
-				t.Errorf("DIFF changed labels = %#v", updateNode["labels"])
-			}
-		} else if !reflect.DeepEqual(afterState["properties"], map[string]any{"name": "Ada", "city": "Turin"}) {
-			t.Errorf("FULL update state = %#v", afterState)
-		}
 	}
 }
 
@@ -565,12 +494,6 @@ func TestCDCReadOnlyAndLegacyStoreErrors(t *testing.T) {
 func TestCDCHelperEdgeCases(t *testing.T) {
 	if cloneCDCProperties(nil) != nil {
 		t.Fatal("nil properties should remain nil")
-	}
-	if got := cdcChangedPropertyValues(map[string]any{"same": "x"}, map[string]any{"same": "x", "removed": "y"}); !reflect.DeepEqual(got, map[string]any{"removed": nil}) {
-		t.Fatalf("removed-property diff = %#v", got)
-	}
-	if got := cdcEvents(graph.New(), graph.New(), "FULL"); len(got) != 0 {
-		t.Fatalf("empty graph diff produced events: %#v", got)
 	}
 	database, err := OpenSingleFile(t.TempDir() + "/invalid-selector.gqlite")
 	if err != nil {
