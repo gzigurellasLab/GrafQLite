@@ -22,6 +22,7 @@ type Dialect struct {
 	UUIDs bool
 	// Database is where the elements are. It is part of their element ids.
 	Database string
+	Foreign  *cypher.ForeignElements // from other databases
 }
 
 // DialectFor returns the layout of a version of Bolt without patches.
@@ -135,8 +136,6 @@ func (d Dialect) encodeMap(p *Packer, m map[string]any) {
 	}
 }
 
-func (d Dialect) elementID(id uint64) string { return cypher.ElementID(d.Database, id) }
-
 func (d Dialect) encodeNode(p *Packer, n *graph.Node) {
 	fields := 3
 	if d.ElementIDs {
@@ -147,7 +146,7 @@ func (d Dialect) encodeNode(p *Packer, n *graph.Node) {
 	encodeList(d, p, n.Labels)
 	d.encodeMap(p, n.Props)
 	if d.ElementIDs {
-		p.PackString(d.elementID(n.ID))
+		p.PackString(d.Foreign.IDsIn(d.Database, n).Element)
 	}
 }
 
@@ -163,9 +162,10 @@ func (d Dialect) encodeRelationship(p *Packer, r *graph.Relationship) {
 	p.PackString(r.Type)
 	d.encodeMap(p, r.Props)
 	if d.ElementIDs {
-		p.PackString(d.elementID(r.ID))
-		p.PackString(d.elementID(r.Start))
-		p.PackString(d.elementID(r.End))
+		ids := d.Foreign.IDsIn(d.Database, r)
+		p.PackString(ids.Element)
+		p.PackString(ids.Start)
+		p.PackString(ids.End)
 	}
 }
 
@@ -214,7 +214,7 @@ func (d Dialect) encodePath(p *Packer, path cypher.PathValue) {
 		p.PackString(r.Type)
 		d.encodeMap(p, r.Props)
 		if d.ElementIDs {
-			p.PackString(d.elementID(r.ID))
+			p.PackString(d.Foreign.IDsIn(d.Database, r).Element)
 		}
 	}
 	encodeList(d, p, steps)

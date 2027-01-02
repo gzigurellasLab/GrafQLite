@@ -1321,6 +1321,11 @@ func (m *Manager) withSubqueryRouter(params cypher.Params, routedSubquery cypher
 		}
 		return m.CanonicalName(name)
 	})
+	elements, known := params[cypher.ForeignElementsParam].(*cypher.ForeignElements)
+	if !known {
+		elements = &cypher.ForeignElements{}
+		copyParams[cypher.ForeignElementsParam] = elements
+	}
 	authorize, _ := params[cypher.RoutedDatabaseAuthorizerParam].(cypher.RoutedDatabaseAuthorizer)
 	// prepare returns the params of a subquery on another database.
 	prepare := func(database string, query *cypher.Query, source string, params cypher.Params) (cypher.Params, error) {
@@ -1338,7 +1343,9 @@ func (m *Manager) withSubqueryRouter(params cypher.Params, routedSubquery cypher
 		if err != nil {
 			return nil, err
 		}
-		return routedSubquery(database, query, source, own, input)
+		result, err := routedSubquery(database, query, source, own, input)
+		elements.AddResult(result)
+		return result, err
 	})
 	copyParams[cypher.TransactionSubqueryRouterParam] = cypher.TransactionSubqueryRouter(func(database string, query *cypher.Query, source string, params cypher.Params, inputs []map[string]any) ([]cypher.TransactionSubqueryRow, error) {
 		own, err := prepare(database, query, source, params)
@@ -1367,6 +1374,9 @@ func (m *Manager) executeRoutedTransactionBatch(name string, query *cypher.Query
 		result, err := cypher.ExecParamsFromRows(transaction.Work, query, routedParams, []map[string]any{input})
 		if err != nil {
 			return nil, err
+		}
+		if elements, known := params[cypher.ForeignElementsParam].(*cypher.ForeignElements); known {
+			elements.AddResult(result)
 		}
 		if result == nil || len(result.Columns) == 0 {
 			output = append(output, cypher.TransactionSubqueryRow{InputIndex: inputIndex})
@@ -1487,6 +1497,9 @@ func (m *Manager) executeRemoteTransactionalBatch(name, source string, params cy
 		}
 		if collector, ok := params[cypher.QueryStatusCollectorParam].(*cypher.QueryStatusCollector); ok && result != nil {
 			collector.Add(result.Statuses...)
+		}
+		if elements, known := params[cypher.ForeignElementsParam].(*cypher.ForeignElements); known {
+			elements.AddResult(result)
 		}
 		if result == nil || len(result.Columns) == 0 {
 			output = append(output, cypher.TransactionSubqueryRow{InputIndex: inputIndex})
