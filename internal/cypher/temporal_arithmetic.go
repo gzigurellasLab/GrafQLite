@@ -82,7 +82,7 @@ func addMonthsAndDays(t time.Time, months, days int64) (time.Time, error) {
 		return time.Time{}, err
 	}
 	year, month, day = time.Unix(last*secondsPerDay, 0).UTC().Date()
-	if zoneName(t) == "" {
+	if ZoneName(t) == "" {
 		return clockTime(t, year, month, day, t.Location()), nil
 	}
 	// The offset stays the same where the clock shows this time twice.

@@ -78,7 +78,7 @@ func compareTemporalOrder(left, right any) (int, bool) {
 	return cmp.Or(
 		l.Compare(r),
 		cmp.Compare(leftOffset, rightOffset),
-		cmp.Compare(zoneName(l), zoneName(r)),
+		cmp.Compare(ZoneName(l), ZoneName(r)),
 	), true
 }
 
@@ -140,8 +140,8 @@ func clockTime(t time.Time, year int, month time.Month, day int, zone *time.Loca
 	return time.Date(year, month, day, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), zone)
 }
 
-// zoneName returns the name of a named time zone, and "" for an offset.
-func zoneName(t time.Time) string {
+// ZoneName returns the name of a named time zone, and "" for an offset.
+func ZoneName(t time.Time) string {
 	if t.Location() == time.UTC {
 		return ""
 	}
@@ -179,7 +179,7 @@ func (d DateTimeValue) String() string {
 	rendered := date + "T" + formatClockTime(d.t) + formatOffset(off)
 	// Append the IANA zone name when it is a named zone (loaded via
 	// LoadLocation); fixed offsets and UTC have no bracket name.
-	if name := zoneName(d.t); name != "" {
+	if name := ZoneName(d.t); name != "" {
 		rendered += "[" + name + "]"
 	}
 	return rendered
