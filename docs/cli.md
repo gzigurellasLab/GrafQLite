@@ -426,14 +426,26 @@ only omitted data has are not in the copy.
 | `--copy-schema` | the copy has the indexes and constraints. It is an error if the copied data breaks a constraint |
 | `--to-path-schema DIRECTORY` | without `--copy-schema`, the directory for a file with the commands that create the schema, such as `public-schema.cypher`. The default is the current directory |
 | `--from-path-data DIRECTORY`, `--to-path-data DIRECTORY` | the directories of the source and of the copy, which then have names and not paths |
+| `--source-format FORMAT`, `--target-format FORMAT` | `database`, or `backup` for an archive; `database` unless given |
+| `--source-location PATH` | the archive of the source, or a directory with archives, where the newest one of the source is taken. It can be in cloud storage |
+| `--target-location DIRECTORY` | the directory for the archive of the copy, or a folder in cloud storage |
+| `--compress` | compress this archive |
+| `--temp-path DIRECTORY` | where the database of an archive is for the time of the copy; the directory of the system unless given |
+| `--additional-config FILE` | a file with settings for cloud storage, such as `neo4j.conf`; with `--expand-commands`, its commands run |
+
+This makes an archive without drafts of the newest archive of `people`:
+
+```sh
+gql copy people public --source-format=backup --source-location=s3://bucket/backups/ \
+  --target-format=backup --target-location=./public --ignore-nodes-with-labels=Draft
+```
 
 There are commas between several names. An option can also be there several times.
 Put backticks around a name with a comma or a dot, such as `` `first.name` ``.
 
 Options that only say how Neo4j does the work have no effect, for example
 `--force` and `--from-pagecache`. The command does not know
-`--property-shard-count`, `--source-format`, `--target-format`, `--compress` and
-`--split-archive-part-size`. To copy the files of a server in a cluster, write to
+`--property-shard-count` and `--split-archive-part-size`. To copy the files of a server in a cluster, write to
 another file and create a database from it.
 
 ## Information about database files
