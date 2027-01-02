@@ -36,6 +36,7 @@ type Options struct {
 	IgnoreExtraColumns   bool
 	SkipRepeatedHeaders  bool // in files after the first one
 	OverwriteDestination bool
+	PatternStyle         string // of files: regex, glob, or none
 
 	SkipDuplicateNodes   bool   // after the first node with an id
 	SkipBadRelationships bool   // without one of their nodes or a type
@@ -46,7 +47,7 @@ type Options struct {
 
 // DefaultOptions returns the options without files.
 func DefaultOptions() Options {
-	return Options{Delimiter: ',', ArrayDelimiter: ';', VectorDelimiter: ';', Quote: '"', IDType: "string", BadTolerance: -1, ReportFile: "import.report"}
+	return Options{Delimiter: ',', ArrayDelimiter: ';', VectorDelimiter: ';', Quote: '"', IDType: "string", PatternStyle: "regex", BadTolerance: -1, ReportFile: "import.report"}
 }
 
 func (o *Options) form() cypher.CSVForm {
@@ -61,6 +62,8 @@ func (o *Options) check() error {
 		return errors.New("the delimiter must be another character than the quote and the delimiter of arrays")
 	case o.IDType != "string" && o.IDType != "integer" && o.IDType != "actual":
 		return fmt.Errorf("%q is not a type for ids, which are string, integer, or actual", o.IDType)
+	case o.PatternStyle != "regex" && o.PatternStyle != "glob" && o.PatternStyle != "none":
+		return fmt.Errorf("%q is not a style for patterns, which are regex, glob, or none", o.PatternStyle)
 	}
 	for _, source := range o.Relationships {
 		if len(source.Names) > 1 {
@@ -146,8 +149,12 @@ func (r record) field(i int) (string, bool) {
 func (i *importer) read(source Source, nodes bool, add func(record) error) error {
 	var columns []column
 	var header []any
-	for _, path := range source.Files {
-		file, err := os.Open(path)
+	files, err := i.expand(source.Files)
+	if err != nil {
+		return err
+	}
+	for _, path := range files {
+		file, err := open(path)
 		if err != nil {
 			return err
 		}

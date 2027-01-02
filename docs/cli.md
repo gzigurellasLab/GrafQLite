@@ -139,6 +139,7 @@ A field without text gives no property, and `""` gives an empty text.
 | `--vector-delimiter CHAR` | the character between the coordinates of a vector, `;` unless given |
 | `--quote CHAR` | the character around a field, `"` unless given |
 | `--id-type TYPE` | `string`, `integer`, or `actual`, which makes the ids the internal numbers of the nodes; `string` unless given |
+| `--path-pattern-style STYLE` | the kind of patterns for files, see below |
 | `--trim-strings` | remove spaces around fields |
 | `--ignore-empty-strings` | `""` gives no property |
 | `--ignore-extra-columns` | accept lines with more fields than the header |
@@ -151,6 +152,23 @@ A field without text gives no property, and `""` gives an empty text.
 | `--bad-tolerance N` | end the import after more than `N` of these entries; -1, the default, allows all |
 | `--report-file FILE` | the file with a line of JSON for each of them, `import.report` unless given |
 | `--skip-bad-entries-logging` | do not write this file |
+
+The name of a file can be a pattern for the names in its directory, if no file has
+exactly this name. `part-\d+\.csv` stands for `part-2.csv` and `part-10.csv` in
+this order, as numbers go by their value. `--path-pattern-style` says what kind of
+pattern it is:
+
+| Style | Pattern |
+| --- | --- |
+| `regex`, the default | a regular expression for the name |
+| `glob` | `*` and `?` for parts of a name, `**` also for directories, `[a-z]`, and `{jan,feb}` |
+| `none` | there are no patterns |
+
+A name with commas needs quotes around it that the shell keeps, except for commas in
+braces: `--nodes="header.csv,part-\d{1,3}.csv"`.
+
+A file can be compressed with gzip or be a zip archive with one file. It can also be in
+[cloud storage](serving.md#files-in-cloud-storage), such as `s3://bucket/people.csv`.
 
 A character can also be `TAB`, `\t`, `\` with its decimal number, or `U+` with its
 hexadecimal number. Options of Neo4j about threads, memory, and the format of the

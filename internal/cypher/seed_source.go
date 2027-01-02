@@ -153,6 +153,19 @@ func isNewer(modified time.Time, name string, than time.Time, thanName string) b
 // SeedOptions are what CREATE DATABASE can say about a source at Amazon S3.
 type SeedOptions struct{ Region, Key, Secret string }
 
+// CloudFiles returns the addresses of the files in a folder of cloud storage.
+func CloudFiles(ctx context.Context, folder string) ([]string, error) {
+	if !cloudstorage.IsURI(folder) {
+		return nil, errors.New("only folders of cloud storage have a list of their files")
+	}
+	entries, err := cloudstorage.List(ctx, folder, cloudOptions())
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i] = entry.URI
+	}
+	return names, err
+}
+
 // OpenSeed reads an archive that has another address than file: or server:.
 func OpenSeed(ctx context.Context, uri string, given SeedOptions) (io.ReadCloser, error) {
 	if cloudstorage.IsURI(uri) {
