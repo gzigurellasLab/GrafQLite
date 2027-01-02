@@ -558,7 +558,8 @@ func disjointBatchWaves(g *graph.Graph, p Params, c SubqueryClause, batches []tr
 // entity endpoints that writes may mutate. Imported values unrelated to a
 // write pattern are deliberately ignored.
 func autoDisjointExpressions(clauses []Clause, params Params, imported ...map[string]bool) []Expr {
-	rawConstraints, _ := params["__gql.statsConstraints"].([]any)
+	value, _ := contextValue(params, "__gql.statsConstraints")
+	rawConstraints, _ := value.([]any)
 	importedVariables := map[string]bool(nil)
 	if len(imported) > 0 {
 		importedVariables = imported[0]

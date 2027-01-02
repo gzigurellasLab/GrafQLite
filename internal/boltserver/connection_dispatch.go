@@ -406,7 +406,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 			"name":         databaseName,
 			"creationDate": info.CreationDate,
 		}
-		params["__gql.indexNames"] = database.IndexNames()
+		params["__gql.indexNames"] = cypher.LazyParam(func() any { return database.IndexNames() })
 		params[cypher.DatabaseListActiveLocksParam] = func(queryID string) ([][]any, error) {
 			return s.listActiveLocksForQuery(cs, database, databaseName, queryID)
 		}

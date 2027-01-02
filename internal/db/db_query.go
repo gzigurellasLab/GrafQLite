@@ -108,18 +108,17 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 		params[cypher.ShowTableParam] = cypher.ShowTable(d.showTableOf)
 	}
 	if _, ok := params["__gql.schemaTokens"]; !ok {
-		params["__gql.schemaTokens"] = d.schemaTokenSnapshot()
+		params["__gql.schemaTokens"] = cypher.LazyParam(func() any { return d.schemaTokenSnapshot() })
 	}
 	if _, ok := params["__gql.statsIndexes"]; !ok {
-		indexes, constraints := d.statsSchemaRows()
-		params["__gql.statsIndexes"] = indexes
-		params["__gql.statsConstraints"] = constraints
+		params["__gql.statsIndexes"] = cypher.LazyParam(func() any { indexes, _ := d.statsSchemaRows(); return indexes })
+		params["__gql.statsConstraints"] = cypher.LazyParam(func() any { _, constraints := d.statsSchemaRows(); return constraints })
 	}
 	if _, ok := params["__gql.statsIndexRows"]; !ok {
 		params["__gql.statsIndexRows"] = func() []any { return d.statsIndexRows() }
 	}
 	if _, ok := params["__gql.indexNames"]; !ok {
-		params["__gql.indexNames"] = d.IndexNames()
+		params["__gql.indexNames"] = cypher.LazyParam(func() any { return d.IndexNames() })
 	}
 	p = params
 	// This DB handle is already pinned to one concrete graph. Keeping its
