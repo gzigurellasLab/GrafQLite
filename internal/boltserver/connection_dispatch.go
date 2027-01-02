@@ -122,17 +122,18 @@ func (s *Server) authenticateBolt(cs *connState, auth map[string]any) (err error
 		if principal, client, err = s.loginWithToken(ctx, realm, credentials); err != nil {
 			return err
 		}
-	} else if err := s.loginWithPassword(principal, credentials); err != nil {
+	} else if user, from, err := s.loginWithPassword(realm, principal, credentials); err != nil {
 		return err
+	} else {
+		principal, client = user, from
 	}
 	return s.begin(cs, principal, client, credentials)
 }
 
-// loginWithPassword checks the password of a user of this server.
-func (s *Server) loginWithPassword(principal, password string) error {
+// checkPassword checks the password of a user of this server.
+func (s *Server) checkPassword(principal, password string) error {
 	s.usersMu.RLock()
 	user, ok := s.users[principal]
-	ok = ok && s.providers.authenticates(native)
 	s.usersMu.RUnlock()
 	if !ok {
 		return errWrongCredentials
@@ -148,7 +149,7 @@ func (s *Server) begin(cs *connState, principal string, client *outsider, token 
 		cs.principal, cs.outsider = "", nil
 		return errWrongCredentials
 	}
-	if client != nil {
+	if client != nil && strings.HasPrefix(client.Provider, singleSignOn) {
 		cs.remoteBearerToken = token
 	}
 	cs.roles = append([]string(nil), user.Roles...)
@@ -256,7 +257,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	}
 	implicitTransaction := !cs.inTransaction()
 	if implicitTransaction {
-		if err := checkLogin(cs); err != nil {
+		if err := s.checkLogin(cs); err != nil {
 			s.sendFailure(w, cs, boltAuthErrorCode(err), err.Error())
 			return true
 		}
@@ -695,7 +696,7 @@ func streamingRequest(ps *bolt.PackStruct) (n, qid int64, err error) {
 func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
 	switch ps.Tag {
 	case msgBegin:
-		if err := checkLogin(cs); err != nil {
+		if err := s.checkLogin(cs); err != nil {
 			s.sendFailure(w, cs, boltAuthErrorCode(err), err.Error())
 			return true
 		}

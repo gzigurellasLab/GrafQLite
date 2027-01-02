@@ -24,9 +24,9 @@ var aRoleMapping = validValues{"Groups and their roles such as group1=role1;grou
 
 var loginSettings = []setting{
 	{name: authenticationSetting, value: "native", valid: someTexts, used: true,
-		description: "Who checks the logins: native for the users of this server, and oidc-NAME for the identity provider of the settings " + singleSignOnSettings + "NAME. The server asks them in this order."},
+		description: "Who checks the logins: native for the users of this server, ldap for a directory, and oidc-NAME for the identity provider of the settings " + singleSignOnSettings + "NAME. The server asks them in this order."},
 	{name: authorizationSetting, value: "native", valid: someTexts, used: true,
-		description: "Who gives roles to the users: native for the grants in this server, and oidc-NAME for the groups of the identity provider."},
+		description: "Who gives roles to the users: native for the grants in this server, ldap for the groups of a directory, and oidc-NAME for the groups of the identity provider."},
 	{name: localUserSetting, value: "false", valid: aBoolean, used: true,
 		description: "Whether only those can log in through another provider whom CREATE USER … SET AUTH names."},
 	{name: loginLifetimeSetting, value: "10m", valid: aDuration("", 0), used: true,
