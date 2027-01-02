@@ -68,6 +68,9 @@ func TestTransactionsOnCompositeDatabases(t *testing.T) {
 			"ann> USE films.old MATCH (m:Movie) RETURN m.title => Metropolis",
 			"USE films.new MATCH (m:Movie) RETURN m.title => films.new",
 		}, "[Dune]"},
+		{"limited user, indexes", []string{"ann> USE films.new SHOW INDEXES YIELD name => films.new"}, "[Dune]"},
+		{"limited user, constraints", []string{"ann> USE films.new SHOW CONSTRAINTS YIELD name => films.new"}, "[Dune]"},
+		{"schema of the composite database", []string{"CREATE INDEX titles FOR (m:Movie) ON (m.title) => A composite database stores no data"}, "[Dune]"},
 		{"properties of a limited user", []string{
 			"bob> USE films.old MATCH (m:Movie) RETURN m.title, m.year => <nil> 1927",
 			"USE films.new MATCH (m:Movie) RETURN m.title, m.year => Dune <nil>",

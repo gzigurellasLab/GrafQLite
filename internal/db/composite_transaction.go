@@ -11,7 +11,8 @@ import (
 // CompositeTransaction is an explicit transaction on a composite database. It
 // has a transaction on each graph that its queries use, and can change one.
 type CompositeTransaction struct {
-	// Root is the transaction on the composite database itself, which is empty.
+	// Root is the transaction on the database of the session. A composite
+	// database itself is empty.
 	Root *WorkingTxn
 
 	manager       *Manager
@@ -43,6 +44,24 @@ func (m *Manager) BeginComposite(name, transactionID string, metadata map[string
 		return nil, err
 	}
 	t.Root = root.txn
+	return t, nil
+}
+
+// ExtendTransaction lets a transaction on a database also use others. It can
+// change one of them, which is this database if there are changes already.
+func (m *Manager) ExtendTransaction(name string, txn *WorkingTxn, metadata map[string]any, bearerToken string) (*CompositeTransaction, error) {
+	name = m.CanonicalName(m.FoldName(name))
+	database, err := m.Session(name)
+	if err != nil {
+		return nil, err
+	}
+	t := &CompositeTransaction{
+		Root: txn, manager: m, name: name, transactionID: txn.transactionID, metadata: metadata, bearerToken: bearerToken,
+		local: map[string]*compositeMember{name: {database: database, txn: txn}}, remote: map[string]RemoteTransaction{},
+	}
+	if txn.schema != nil || len(storage.DiffGraphs(txn.Before, txn.Work)) != 0 {
+		t.written = name
+	}
 	return t, nil
 }
 
@@ -136,9 +155,6 @@ func (t *CompositeTransaction) run(name string, query *cypher.Query, source stri
 	if len(storage.DiffGraphs(member.txn.Before, member.txn.Work)) == 0 {
 		return result, nil
 	}
-	if name == t.name {
-		return nil, storesNoData()
-	}
 	return result, t.StartChange(name)
 }
 
@@ -166,7 +182,9 @@ func (t *CompositeTransaction) runRemote(name string, query *cypher.Query, sourc
 // StartChange records that the transaction changes a graph. It can change one.
 func (t *CompositeTransaction) StartChange(name string) error {
 	if !t.manager.IsRemoteAlias(name) {
-		name = t.manager.CanonicalName(name)
+		if name = t.manager.CanonicalName(name); t.manager.isComposite(name) {
+			return storesNoData()
+		}
 	}
 	if t.written != "" && !strings.EqualFold(t.written, name) {
 		return NewCommandError("Neo.ClientError.Statement.AccessMode",

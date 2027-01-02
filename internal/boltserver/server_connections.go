@@ -404,6 +404,11 @@ func (s *Server) executeTransactionCommand(cs *connState, query string, params c
 	if err != nil {
 		return nil, err
 	}
+	if cs.composite != nil && !db.IsShowCommand(query) {
+		if err := cs.composite.StartChange(s.sessionDatabaseName(cs)); err != nil {
+			return nil, err
+		}
+	}
 	return database.QueryWorkingCommand(cs.txn, query, params)
 }
 
@@ -453,6 +458,12 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 			return cs.composite.Query(q, query, s.withRoutedDatabaseAuthorization(cs, params))
 		}
 		name, hasUse, err := cypher.ResolveUseDatabase(q, params)
+		if q.Union != nil && s.manager != nil && cypher.UsesSeveralGraphs(err) {
+			if err := s.extendTransaction(cs); err != nil {
+				return nil, err
+			}
+			return cs.composite.Query(q, query, s.withRoutedDatabaseAuthorization(cs, params))
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -466,7 +477,10 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 				if known := s.manager != nil && (s.manager.HasDatabase(name) || s.manager.IsRemoteAlias(name)); !known {
 					return nil, &cypher.GraphNotFoundError{Name: name}
 				}
-				return nil, errOtherDatabase
+				if err := s.extendTransaction(cs); err != nil {
+					return nil, err
+				}
+				return cs.composite.Query(q, query, s.withRoutedDatabaseAuthorization(cs, params))
 			}
 		}
 		params[cypher.ResolvedDatabaseParam] = s.sessionDatabaseName(cs)
