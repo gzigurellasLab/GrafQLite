@@ -47,6 +47,7 @@ type ManagedServer struct {
 	// Where the other servers of a cluster reach this one.
 	ClusterAddress string `json:"clusterAddress,omitempty"`
 	RaftAddress    string `json:"raftAddress,omitempty"`
+	Version        string `json:"version,omitempty"`
 }
 
 type topologyCatalog struct {
@@ -366,6 +367,11 @@ func cloneTopology(current topologyCatalog) topologyCatalog {
 // allocations. Remote health is sampled from Bolt connectivity for this view;
 // the transient probe result is not written back to the durable catalog.
 func (m *Manager) ShowServers() *cypher.Result {
+	if m.cluster != nil {
+		m.mu.RLock()
+		defer m.mu.RUnlock()
+		return m.showClusterServersLocked()
+	}
 	m.mu.RLock()
 	servers := append([]ManagedServer(nil), m.topology.Servers...)
 	m.mu.RUnlock()
@@ -465,6 +471,9 @@ func (m *Manager) ShowServersDefault() *cypher.Result {
 // hosting reflects the durable logical placements managed by this catalog.
 func (m *Manager) ShowServersWithDetails() *cypher.Result {
 	full := m.ShowServers()
+	if m.cluster != nil {
+		return full
+	}
 	versions := m.showServerVersions()
 	columns := []string{"serverId", "name", "address", "httpAddress", "httpsAddress", "state", "health", "hosting", "requestedHosting", "tags", "allowedDatabases", "deniedDatabases", "modeConstraint", "version"}
 	indices := make(map[string]int, len(full.Columns))
@@ -546,6 +555,11 @@ func (m *Manager) showServerVersions() map[string]string {
 func (m *Manager) RoutingTable(name, clientAddress string) (int64, []map[string]any, error) {
 	name = m.FoldName(name)
 	name = m.CanonicalName(name)
+	ttl := int64(cypher.RoutingTime() / time.Second)
+	if m.cluster != nil {
+		groups, err := m.clusterRoutingTable(name, clientAddress)
+		return ttl, groups, err
+	}
 	m.mu.RLock()
 	if m.offline[name] {
 		m.mu.RUnlock()
@@ -618,7 +632,7 @@ func (m *Manager) RoutingTable(name, clientAddress string) (int64, []map[string]
 	if len(readers) == 0 {
 		readers = append(readers, primaryAddress)
 	}
-	return 300, []map[string]any{
+	return ttl, []map[string]any{
 		{"role": "ROUTE", "addresses": uniqueSortedAddresses(routers)},
 		{"role": "READ", "addresses": uniqueSortedAddresses(readers)},
 		// A read-only database has one too: sessions of a driver ask for a writer

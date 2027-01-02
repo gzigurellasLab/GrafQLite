@@ -153,12 +153,21 @@ func (s *Server) changeDatabase(requester *connState, c *databaseCommand) error 
 func (c *databaseCommand) checkLimit(manager *db.Manager, databases []db.DatabaseStatus) error {
 	name := manager.FoldName(c.name)
 	exists := slices.ContainsFunc(databases, func(status db.DatabaseStatus) bool { return status.Name == name })
-	if c.Verb != "CREATE" || exists || len(databases)+1 < cypher.MaximumDatabases() {
+	if c.Verb != "CREATE" || exists || countDatabases(databases)+1 < cypher.MaximumDatabases() {
 		return nil
 	}
 	return db.NewCommandError("Neo.DatabaseError.Database.DatabaseLimitReached",
 		"Failed to create the specified database '"+name+"':  The total limit of databases is already reached. To create more you need to either drop databases or change the limit via the config setting 'dbms.max_databases'",
 		gqlstatus.New("51N66").Because("51N55", name, "dbms.max_databases"))
+}
+
+// countDatabases counts a database with several copies once.
+func countDatabases(databases []db.DatabaseStatus) int {
+	names := map[string]bool{}
+	for _, database := range databases {
+		names[database.Name] = true
+	}
+	return len(names)
 }
 
 func validateDatabaseOptions(options map[string]any) error {

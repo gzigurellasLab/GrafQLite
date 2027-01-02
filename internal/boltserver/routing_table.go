@@ -3,6 +3,7 @@ package boltserver
 import (
 	"net"
 	"strings"
+	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
@@ -30,7 +31,8 @@ func (s *Server) routingTable(cs *connState, context map[string]any, database st
 		return 0, nil, db.NewCommandError("Neo.TransientError.General.DatabaseUnavailable",
 			"Unable to get a routing table for database '"+database+"' because this database is unavailable", gqlstatus.New("08N09", database))
 	}
-	if s.manager != nil && !strings.EqualFold(database, "system") && !s.manager.IsCompositeDatabase(database) {
+	system := strings.EqualFold(database, "system")
+	if s.manager != nil && (!system || s.manager.InCluster()) && !s.manager.IsCompositeDatabase(database) {
 		ttl, groups, err := s.manager.RoutingTable(database, address)
 		servers := make([]any, len(groups))
 		for i, group := range groups { // the manager has the roles in the opposite order
@@ -39,7 +41,7 @@ func (s *Server) routingTable(cs *connState, context map[string]any, database st
 		return ttl, servers, err
 	}
 	here := []any{address}
-	return 300, []any{
+	return int64(cypher.RoutingTime() / time.Second), []any{
 		map[string]any{"role": "WRITE", "addresses": here},
 		map[string]any{"role": "READ", "addresses": here},
 		map[string]any{"role": "ROUTE", "addresses": here},

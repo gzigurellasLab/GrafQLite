@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -74,11 +75,19 @@ type clusterMember struct {
 	changed  func()                // is called after other servers have changed the catalogs
 	failure  atomic.Pointer[error] // of readForeignCatalogs
 	entries  []*SharedEntry
-	// live tells whether a server answers. Without it, all do.
-	live func(server string) bool
+	started  time.Time
+	// view is nil while this server is alone.
+	view ClusterView
 }
 
-func (c *clusterMember) isLive(server string) bool { return c.live == nil || c.live(server) }
+func (c *clusterMember) isLive(server string) bool { return c.view == nil || c.view.Live(server) }
+
+func (c *clusterMember) copyOn(server, id string) (CopyState, bool) {
+	if c.view == nil {
+		return CopyState{}, false
+	}
+	return c.view.Copy(server, id)
+}
 
 func (c *clusterMember) store() clusterStore { return clusterStore{singleFileSchemaStore{c.file}, c} }
 
@@ -145,7 +154,7 @@ func OpenClusterManager(root, server string) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	cluster := &clusterMember{server: server, file: file, wake: make(chan struct{}, 1)}
+	cluster := &clusterMember{started: time.Now(), server: server, file: file, wake: make(chan struct{}, 1)}
 	m := &Manager{root: root, dbs: map[string]*DB{}, failed: map[string]error{}, cluster: cluster}
 	m.catalogs = cluster.store()
 	if err := m.readCatalogsLocked(); err != nil {
@@ -219,9 +228,17 @@ func (m *Manager) applyClusterOptionsLocked() {
 	}
 }
 
-// SetLive sets the function that tells whether another server answers. Only
-// those get new copies. It is called before the manager is used.
-func (m *Manager) SetLive(live func(server string) bool) { m.cluster.live = live }
+// SetClusterView connects the manager with what the other servers say. It is
+// called before the manager is used.
+func (m *Manager) SetClusterView(view ClusterView) { m.cluster.view = view }
+
+// InCluster tells whether this is the manager of a server in a cluster.
+func (m *Manager) InCluster() bool { return m.cluster != nil }
+
+// CatalogState describes the copy of the catalogs on this server.
+func (m *Manager) CatalogState() CopyState {
+	return CopyState{Online: true, LSN: m.cluster.file.LSN(), Started: m.cluster.started}
+}
 
 // ClusterDatabases returns where the databases are.
 func (m *Manager) ClusterDatabases() map[string]*ClusterDatabase {
