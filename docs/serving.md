@@ -111,7 +111,8 @@ gql serve ./people.gqlite --listen 0.0.0.0 --user gql --password 'use-a-secret' 
   --setting dbms.ssl.policy.bolt.base_directory=./certificates
 ```
 
-The directory has the files `private.key` and `public.crt`. With
+The directory has the files `private.key` and `public.crt`. If the key is
+encrypted, `dbms.ssl.policy.bolt.private_key_password` is its password. With
 `server.bolt.tls_level=OPTIONAL`, the server also takes connections without
 encryption. With `dbms.ssl.policy.bolt.client_auth=REQUIRE`, clients need a
 certificate too, which one in the directory `trusted` has signed. The directory

@@ -21,6 +21,7 @@ import (
 // absolute.
 type clusterPolicy struct {
 	directory, privateKey, certificate string
+	password                           string // of the private key
 	trusted, revoked                   string // directories
 	clientAuth                         string // REQUIRE, OPTIONAL, or NONE
 	verifyHost, trustAll               bool
@@ -43,7 +44,8 @@ func clusterPolicyOfSettings(kind string) *clusterPolicy {
 	return &clusterPolicy{
 		forClients: kind != "cluster",
 		directory:  text("base_directory"), privateKey: text("private_key"), certificate: text("public_certificate"),
-		trusted: text("trusted_dir"), revoked: text("revoked_dir"), clientAuth: strings.ToUpper(text("client_auth")),
+		password: text("private_key_password"),
+		trusted:  text("trusted_dir"), revoked: text("revoked_dir"), clientAuth: strings.ToUpper(text("client_auth")),
 		verifyHost: isTrue("verify_hostname"), trustAll: isTrue("trust_all"),
 		versions: cypher.SettingList(prefix + "tls_versions"),
 		ciphers:  cypher.SettingList(prefix + "ciphers"),
@@ -53,7 +55,7 @@ func clusterPolicyOfSettings(kind string) *clusterPolicy {
 // open reads the files. The configuration is for both sides of a connection.
 // The function reads the certificate and the revoked ones again.
 func (p clusterPolicy) open() (*tls.Config, func() error, error) {
-	certificate := &reloadableTLSCertificate{certificateFile: p.path(p.certificate), privateKeyFile: p.path(p.privateKey)}
+	certificate := &reloadableTLSCertificate{certificateFile: p.path(p.certificate), privateKeyFile: p.path(p.privateKey), password: p.password}
 	var revoked atomic.Pointer[[]*x509.RevocationList]
 	reload := func() error {
 		lists, err := readRevocations(p.path(p.revoked))

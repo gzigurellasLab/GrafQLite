@@ -44,6 +44,7 @@ var buildVersion = "dev"
 type reloadableTLSCertificate struct {
 	certificateFile string
 	privateKeyFile  string
+	password        string // of the private key
 	current         atomic.Pointer[tls.Certificate]
 }
 
@@ -68,7 +69,15 @@ func (r *reloadableTLSCertificate) getCertificate(*tls.ClientHelloInfo) (*tls.Ce
 }
 
 func (r *reloadableTLSCertificate) reload() error {
-	certificate, err := tls.LoadX509KeyPair(r.certificateFile, r.privateKeyFile)
+	chain, err := os.ReadFile(r.certificateFile)
+	if err != nil {
+		return fmt.Errorf("load TLS certificate: %w", err)
+	}
+	key, err := readPrivateKey(r.privateKeyFile, r.password)
+	if err != nil {
+		return fmt.Errorf("load TLS certificate: %w", err)
+	}
+	certificate, err := tls.X509KeyPair(chain, key)
 	if err != nil {
 		return fmt.Errorf("load TLS certificate: %w", err)
 	}
