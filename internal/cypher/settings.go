@@ -35,8 +35,9 @@ type validValues struct {
 }
 
 const (
-	attributeSetting         = "dbms.security.abac.authorization_providers"
-	authEnabledSetting       = "dbms.security.auth_enabled"
+	attributeSetting = "dbms.security.abac.authorization_providers"
+	// AuthEnabledSetting says whether clients must log in.
+	AuthEnabledSetting       = "dbms.security.auth_enabled"
 	batchStrategySetting     = "dbms.cypher.transactions.default_subquery_batch_strategy"
 	legacyQuotesSetting      = "db.import.csv.legacy_quote_escaping"
 	analyzerSetting          = "db.index.fulltext.default_analyzer"
@@ -258,7 +259,7 @@ var generalSettings = []setting{
 		description: "Whether each routing table of a cluster has its servers in another order."},
 	{name: routingTimeSetting, value: "5m", valid: aDuration("1s", time.Second), used: true,
 		description: "How long drivers use a routing table before they ask for the next one."},
-	{name: authEnabledSetting, value: "true", valid: aBoolean,
+	{name: AuthEnabledSetting, value: "true", valid: aBoolean, used: true,
 		description: "Whether clients must log in."},
 	{name: azureAuthoritySetting, valid: aText, used: true,
 		description: "The address that gives LOAD CSV tokens for Azure, if it is not the one of the public cloud, such as https://login.microsoftonline.us."},
@@ -431,10 +432,6 @@ func SetAtStartup(assignment string) error {
 		directory, err := filepath.Abs(value) // need not exist, as in Neo4j
 		s.startup = directory
 		return err
-	case s.name == authEnabledSetting && strings.EqualFold(value, s.atStartup()):
-		return nil
-	case s.name == authEnabledSetting:
-		return fmt.Errorf("%q follows from the options --user and --password", s.name)
 	case !s.used && !s.accepted && !strings.EqualFold(value, s.value):
 		return fmt.Errorf("GrafQLite does not use the setting %q", s.name)
 	}
@@ -601,7 +598,7 @@ func legacyCSVQuoteEscapingEnabled() bool {
 // SetAuthEnabled records whether clients must log in. Call it before the first
 // query runs.
 func SetAuthEnabled(enabled bool) {
-	settingNamed(authEnabledSetting).startup = strconv.FormatBool(enabled)
+	settingNamed(AuthEnabledSetting).startup = strconv.FormatBool(enabled)
 }
 
 // ConfigurationSettingsResult returns the rows of SHOW SETTINGS for the given

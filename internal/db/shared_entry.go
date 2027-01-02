@@ -59,3 +59,12 @@ func (m *Manager) SaveInitialEntries() error {
 	}
 	return nil
 }
+
+// SharedEntry returns the content of an entry of the catalogs, or os.ErrNotExist
+// without a cluster and if the cluster does not have it.
+func (m *Manager) SharedEntry(name string) ([]byte, error) {
+	if m.cluster == nil {
+		return nil, os.ErrNotExist
+	}
+	return (&SharedEntry{name: name, cluster: m.cluster}).Load()
+}

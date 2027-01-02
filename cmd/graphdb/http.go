@@ -40,7 +40,7 @@ func (o *serveOptions) serveHTTP(srv *boltserver.Server, bolt net.Addr, clustere
 		mux.Handle("/db/{database}/cluster/", srv.ClusterStatusHandler())
 		handler = mux
 	}
-	if len(o.users()) == 0 {
+	if !o.login {
 		origins := http.NewCrossOriginProtection()
 		if originGiven && origin != "*" {
 			if err := origins.AddTrustedOrigin(origin); err != nil {
@@ -93,7 +93,7 @@ func (o *serveOptions) listenHTTP(scheme string, handler http.Handler, encryptio
 	if _, given := cypher.SettingAtStartup(setting); given {
 		where, asked = address(setting, cypher.DefaultListenSetting, port), true
 	}
-	if open, err := openToOthers([]string{where}, o.users()); err != nil {
+	if open, err := openToOthers([]string{where}, o.login); err != nil {
 		return nil, err
 	} else if open != "" {
 		return nil, fmt.Errorf("refusing unauthenticated non-loopback HTTP bind %q; configure --user/--password (and TLS for untrusted networks)", open)

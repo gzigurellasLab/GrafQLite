@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -221,7 +220,7 @@ func NewServerWithAuth(d *db.DB, versionString, username, password string) *Serv
 func NewServerWithUsers(d *db.DB, versionString string, users map[string]User) *Server {
 	s := &Server{db: d, version: versionString, users: copyUsers(users), rolePrivileges: map[string][]Privilege{"public": defaultPublicPrivileges()}, immutableRoles: map[string]bool{}}
 	if d != nil {
-		s.usersPath = d.Path() + ".auth.json"
+		s.usersPath = usersFile(d)
 	}
 	if s.loadError = s.loadUsers(); s.loadError == nil {
 		s.persistUsers()
@@ -253,7 +252,7 @@ func NewServerWithManagerUsers(m *db.Manager, versionString string, users map[st
 	s.rolePrivileges = map[string][]Privilege{"public": defaultPublicPrivileges()}
 	s.immutableRoles = map[string]bool{}
 	if m != nil {
-		s.usersPath = filepath.Join(m.Root(), "auth.json")
+		s.usersPath = usersFileOf(m)
 		s.sharedUsers = m.ShareEntry("auth.json", s.loadSharedUsers, s.encodeUsers)
 	}
 	if s.sharedUsers != nil {

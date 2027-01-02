@@ -69,7 +69,6 @@ func TestWrongSettingsAtStartup(t *testing.T) {
 		"db.nope=1":              `Unknown configuration setting "db.nope"`,
 		"dbms.security.auth_max_failed_attempts=-1": "Invalid value \"-1\" for setting \"dbms.security.auth_max_failed_attempts\"; expected An integer that is minimum `0`.",
 		"db.checkpoint=VOLUME":                      `GrafQLite does not use the setting "db.checkpoint"`,
-		"dbms.security.auth_enabled=false":          `"dbms.security.auth_enabled" follows from the options --user and --password`,
 	} {
 		if err := startWith(t, value); err == nil || err.Error() != want {
 			t.Errorf("%s: %v\nwant %s", value, err, want)

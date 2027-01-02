@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gzigurellasLab/GrafQLite/internal/boltserver"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
@@ -357,7 +356,7 @@ func TestParseServeOptions(t *testing.T) {
 		"--writer-user", "e", "--writer-password", "f", "--tls-cert", "g", "--tls-key", "h", "--web-port", "9090", "--web-listen", "127.0.0.2", "--import-dir", "i", "--default-language", "25", "--config", "j", "--expand-commands",
 		"--setting", "db.transaction.timeout=1s", "--setting", "db.checkpoint=PERIODIC"})
 	if want := (serveOptions{"9999", "::1", "a", "b", "c", "d", "e", "f", "g", "h", true, "9090", "127.0.0.2", "i", "25", "j", true,
-		[]string{"db.transaction.timeout=1s", "db.checkpoint=PERIODIC"}, nil, nil}); err != nil || !reflect.DeepEqual(options, want) {
+		[]string{"db.transaction.timeout=1s", "db.checkpoint=PERIODIC"}, nil, nil, false}); err != nil || !reflect.DeepEqual(options, want) {
 		t.Errorf("options = %+v, %v, want %+v", options, err, want)
 	}
 	if options, err := parseServeOptions([]string{"--web", "--port", "1"}); err != nil || !options.web || options.port != "1" {
@@ -397,17 +396,16 @@ func TestValidateWebSecurity(t *testing.T) {
 }
 
 func TestValidateServeSecurity(t *testing.T) {
-	users := map[string]boltserver.User{"admin": {Password: "secret", Roles: []string{"admin"}}}
 	for _, listen := range []string{"127.0.0.1", "::1", "localhost", "127.0.0.2"} {
-		if err := validateServeSecurity([]string{net.JoinHostPort(listen, "7687")}, nil); err != nil {
+		if err := validateServeSecurity([]string{net.JoinHostPort(listen, "7687")}, false); err != nil {
 			t.Errorf("loopback bind %q rejected: %v", listen, err)
 		}
 	}
 	for _, listen := range []string{"0.0.0.0", "::", "192.0.2.10"} {
-		if err := validateServeSecurity([]string{net.JoinHostPort(listen, "7687")}, nil); err == nil || !strings.Contains(err.Error(), "unauthenticated") {
+		if err := validateServeSecurity([]string{net.JoinHostPort(listen, "7687")}, false); err == nil || !strings.Contains(err.Error(), "unauthenticated") {
 			t.Errorf("unauthenticated bind %q error = %v", listen, err)
 		}
-		if err := validateServeSecurity([]string{net.JoinHostPort(listen, "7687")}, users); err != nil {
+		if err := validateServeSecurity([]string{net.JoinHostPort(listen, "7687")}, true); err != nil {
 			t.Errorf("authenticated bind %q rejected: %v", listen, err)
 		}
 	}
