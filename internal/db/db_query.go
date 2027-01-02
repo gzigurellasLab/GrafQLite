@@ -6,6 +6,7 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"slices"
 	"strings"
+	"time"
 )
 
 const databaseAccessLockInstanceParam = "__gql.databaseAccessLockInstance"
@@ -220,16 +221,18 @@ func (d *DB) queryTransactionalSubqueriesFromRows(q *cypher.Query, params cypher
 	next := graph.Clone(baseline)
 	next.AllowLateDeletes()
 	merge := cypher.HasMerge(q)
+	started := time.Now()
 	commitCandidate := func(before, candidate *graph.Graph) error {
 		if !write {
 			return nil
 		}
-		w := writer{owner: newWriteLockOwner(), transactionID: transactionID, rules: lockRules{merge: merge, labels: merge}, wait: d.waitWithAccess(params), locks: true}
+		w := writer{owner: newWriteLockOwner(), transactionID: transactionID, rules: lockRules{merge: merge, labels: merge}, wait: d.waitWithAccess(params), locks: true, origin: originOfTransaction(params, started)}
 		defer d.writeLocks.release(w.owner)
 		// Another batch can have committed since the version before.
 		if err := d.publish(&w, unknownVersion, before, candidate); err != nil {
 			return err
 		}
+		started = time.Now() // of the next batch
 		_, baseline = d.ds.Snapshot()
 		graph.ReplaceInto(candidate, baseline)
 		return nil

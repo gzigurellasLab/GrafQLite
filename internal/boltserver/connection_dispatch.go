@@ -411,7 +411,13 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 			return s.listActiveLocksForQuery(cs, database, databaseName, queryID)
 		}
 	}
+	serverID := ""
+	if s.manager != nil {
+		serverID = s.manager.LocalServerID()
+	}
 	params["__gql.connection"] = map[string]any{
+		"serverId":          serverID,
+		"authenticatedUser": cs.authPrincipal,
 		"connectionId":      cs.connectionID,
 		"transactionNumber": cs.transactionNumber.Load(),
 		"connectTime":       cs.connectTime,
