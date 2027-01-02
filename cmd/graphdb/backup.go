@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
 
@@ -181,13 +180,7 @@ func (b *serverBackup) write(ctx context.Context, servers []neo4j.DriverWithCont
 	} else if information, err := storage.CheckChanges(part); err != nil || information.Empty && b.skipEmpty {
 		return "", err
 	}
-	for {
-		archive := filepath.Join(b.directory, strings.ToLower(name)+"-"+time.Now().UTC().Format("2006-01-02T15-04-05")+".backup")
-		if err := os.Link(part, archive); !os.IsExist(err) { // not in place of another file
-			return archive, err
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	return nameArchive(part, b.directory, name)
 }
 
 // findParent returns the archive that the next one of a database continues, or

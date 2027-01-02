@@ -419,7 +419,7 @@ func TestCommandsAreDocumented(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := slices.Collect(maps.Keys(commands))
-	for _, flag := range append(slices.Collect(maps.Keys(new(serveOptions).flags())), "--expand-commands", "--web", "--params", "--params-file", "--from", "--to-path", "--type", "--compress", "--prefer-diff-as-parent", "--skip-empty-diffs", "--skip-backup-chain-validation",
+	for _, flag := range append(slices.Collect(maps.Keys(new(serveOptions).flags())), "--expand-commands", "--web", "--params", "--params-file", "--from", "--to-path", "--type", "--compress", "--prefer-diff-as-parent", "--skip-empty-diffs", "--skip-backup-chain-validation", "--from-path", "--keep-old-backup",
 		"--nodes", "--relationships", "--delimiter", "--array-delimiter", "--vector-delimiter", "--quote", "--id-type", "--trim-strings", "--ignore-empty-strings",
 		"--ignore-extra-columns", "--legacy-style-quoting", "--multiline-fields", "--auto-skip-subsequent-headers", "--overwrite-destination",
 		"--skip-duplicate-nodes", "--skip-bad-relationships", "--bad-tolerance", "--report-file", "--skip-bad-entries-logging", "--path-pattern-style", "--schema", "--dry-run", "--additional-config", "--update-all-matching-relationships", "--force", "--stage", "--require-password-change",

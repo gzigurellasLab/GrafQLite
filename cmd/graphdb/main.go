@@ -9,6 +9,7 @@
 //	gql backup <source.db|source.gqlite> <dest.db|dest.gqlite|dest.gqlb> create a checkpointed backup copy
 //	gql restore <backup.gqlb|backup.gqlite> <file.db|file.gqlite> restore and validate a backup
 //	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite> convert storage format
+//	gql aggregate-backup --from-path <archive|directory> [<database>] make one archive of a chain
 //	gql copy <source> <copy.gqlite|copy.gqlb> copy a part of a database
 //	gql import full <file.gqlite> --nodes=... make a database from CSV files
 //	gql import incremental <file.gqlite> --nodes=... change a database with CSV files
@@ -112,6 +113,7 @@ var commands = map[string]func(args []string){
 	"check":                cmdCheck,
 	"backup":               cmdBackup,
 	"restore":              cmdRestore,
+	"aggregate-backup":     cmdAggregateBackup,
 	"convert":              cmdConvert,
 	"copy":                 cmdCopy,
 	"import":               cmdImport,
@@ -151,6 +153,7 @@ const usageText = `usage:
 	gql backup --from <bolt://server:port>[,<bolt://server:port>...] --to-path <directory> [--user USER --password PASS] [--type FULL|DIFF|AUTO] [--compress | --compress=false] [--prefer-diff-as-parent] [--skip-empty-diffs] [--skip-backup-chain-validation] [<database>...]
 	gql restore <backup.gqlb|backup.gqlite> <file.db|file.gqlite>
 	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite>
+	gql aggregate-backup --from-path <archive|directory> [--keep-old-backup] [<database>]
 	gql copy <source> <copy.gqlite|copy.gqlb> [--copy-schema] [--to-path-schema DIR] [--compact-node-store]
 	         [--copy-only-nodes-with-labels LABEL[,LABEL]... | --ignore-nodes-with-labels LABEL[,LABEL]...]
 	         [--copy-only-relationships-with-types TYPE[,TYPE]... | --ignore-relationships-with-types TYPE[,TYPE]...]
