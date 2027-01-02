@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -81,29 +82,17 @@ func (b backupInspection) run(out, problems io.Writer) error {
 // find returns the archives to show: a chain from its start on, and others from
 // the newest one on.
 func (b backupInspection) find() (files []storage.BackupFile, problems []error, err error) {
-	status, err := os.Stat(b.path)
+	backups, err := openBackups(context.Background(), b.path)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !status.IsDir() {
-		information, err := storage.ReadBackupInformation(b.path)
-		if err != nil {
-			return nil, nil, err
-		}
-		file := storage.BackupFile{Path: b.path, BackupInformation: information}
+	all, problems := backups.files, backups.problems
+	if backups.named != nil {
 		if !b.latestChain {
-			return []storage.BackupFile{file}, nil, nil
+			return []storage.BackupFile{*backups.named}, nil, nil
 		}
-		all, problems, err := storage.BackupsIn(filepath.Dir(b.path))
-		if err != nil {
-			return nil, nil, err
-		}
-		chain, err := storage.BackupChain(file, all, storage.Until{})
+		chain, err := storage.BackupChain(*backups.named, all, storage.Until{})
 		return chain, problems, err
-	}
-	all, problems, err := storage.BackupsIn(b.path)
-	if err != nil {
-		return nil, nil, err
 	}
 	for _, file := range all {
 		if (b.database == "" || strings.EqualFold(file.Database, b.database)) && (b.empty || !file.Empty) {
@@ -153,9 +142,13 @@ type backupDescription struct {
 }
 
 func describeBackup(file storage.BackupFile) (backupDescription, error) {
-	path, err := filepath.Abs(file.Path)
+	path, err := file.Path, error(nil)
+	if !backupFolder(path).inCloud() {
+		path, err = filepath.Abs(path)
+		path = "file://" + path
+	}
 	return backupDescription{
-		File: "file://" + path, Database: file.Database, DatabaseID: asUUID(file.DatabaseID), Time: file.Time.UTC().Format("2006-01-02T15:04:05"),
+		File: path, Database: file.Database, DatabaseID: asUUID(file.DatabaseID), Time: file.Time.UTC().Format("2006-01-02T15:04:05"),
 		Full: file.Full, Compressed: file.Compressed, LowestTx: file.LowestTransaction, HighestTx: file.HighestTransaction,
 		StoreIDHash: int32(crc32.ChecksumIEEE([]byte(file.Position.ID))), // #nosec G115 -- the same bits
 		Recovered:   file.Recovered, LowestLog: file.LowestTransaction, HighestLog: file.HighestTransaction,

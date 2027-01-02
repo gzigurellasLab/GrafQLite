@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -60,7 +61,7 @@ func (f backupFolder) archives(ctx context.Context) (files []storage.BackupFile,
 		if err != nil {
 			return nil, nil, err
 		}
-		if extension := path.Ext(address.Path); extension != ".backup" && extension != ".gqlb" {
+		if !isArchive(address.Path) {
 			continue
 		}
 		information, err := storage.ReadBackupInformationFrom(cloudstorage.At(ctx, entry, cypher.CloudOptions()), entry.Size)
@@ -71,6 +72,88 @@ func (f backupFolder) archives(ctx context.Context) (files []storage.BackupFile,
 		files = append(files, storage.BackupFile{Path: entry.URI, BackupInformation: information})
 	}
 	return files, problems, nil
+}
+
+// backups are the archives of a folder.
+type backups struct {
+	folder   backupFolder
+	files    []storage.BackupFile
+	problems []error
+	named    *storage.BackupFile // nil if the whole folder was named
+}
+
+// openBackups reads the archives that a path names: one, or those of a folder.
+func openBackups(ctx context.Context, name string) (b backups, err error) {
+	name = strings.TrimPrefix(name, "file://")
+	folder := name
+	cloud := backupFolder(name).inCloud()
+	if cloud && isArchive(name) {
+		folder = name[:strings.LastIndex(name, "/")]
+	} else if !cloud {
+		status, err := os.Stat(name)
+		if err != nil {
+			return b, err
+		}
+		if !status.IsDir() {
+			information, err := storage.ReadBackupInformation(name)
+			if err != nil {
+				return b, err
+			}
+			folder, b.named = filepath.Dir(name), &storage.BackupFile{Path: name, BackupInformation: information}
+		}
+	}
+	if b.folder, err = openBackupFolder(folder); err != nil {
+		return b, err
+	}
+	if b.files, b.problems, err = b.folder.archives(ctx); err != nil {
+		return b, err
+	}
+	if cloud && isArchive(name) {
+		wanted, err := url.Parse(name)
+		if err != nil {
+			return b, err
+		}
+		for i, file := range b.files {
+			if address, err := url.Parse(file.Path); err == nil && path.Base(address.Path) == path.Base(wanted.Path) {
+				b.named = &b.files[i]
+			}
+		}
+		if b.named == nil {
+			return b, errors.Join(append(b.problems, fmt.Errorf("%s: there is no such archive of a running database", name))...)
+		}
+	}
+	return b, nil
+}
+
+// fetch returns a file with an archive, which is in the workplace if it comes
+// from cloud storage.
+func (f backupFolder) fetch(ctx context.Context, archive, workplace string) (string, error) {
+	if !f.inCloud() {
+		return archive, nil
+	}
+	response, err := cloudstorage.Get(ctx, archive, cypher.CloudOptions())
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", archive, err)
+	}
+	defer response.Body.Close()
+	out, err := os.CreateTemp(workplace, "archive-*")
+	if err != nil {
+		return "", err
+	}
+	_, err = io.Copy(out, response.Body)
+	return out.Name(), errors.Join(err, out.Close())
+}
+
+func (f backupFolder) remove(ctx context.Context, archive string) error {
+	if f.inCloud() {
+		return cloudstorage.Remove(ctx, archive, cypher.CloudOptions())
+	}
+	return os.Remove(archive)
+}
+
+func isArchive(name string) bool {
+	extension := path.Ext(name)
+	return extension == ".backup" || extension == ".gqlb"
 }
 
 // add gives an archive in the workplace its name in the folder. It never

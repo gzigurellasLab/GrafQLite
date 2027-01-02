@@ -474,14 +474,15 @@ gql restore --from-path /backups/a.backup,/backups/b.backup --to-path-data ./dat
 | `--overwrite-destination` | replace the file of a database that no program uses. Without it, the file must not exist |
 | `--to-path-data DIRECTORY` | where the databases get files with their names, in place of `DEST` |
 
-`gql inspect-backup` shows the archives in a directory, or a single one, with the
-same columns as `neo4j-admin backup inspect`: among others the time, whether it
-is full, and its first and last transaction. `gql backup --inspect-path PATH` does
-the same.
+`gql inspect-backup` shows the archives in a directory or in a folder in cloud
+storage, or a single one. It has the same columns as `neo4j-admin backup
+inspect`: among others the time, whether it is full, and its first and last
+transaction. `gql backup --inspect-path PATH` does the same.
 
 ```sh
 gql inspect-backup /backups
 gql inspect-backup /backups --latest-chain --database films
+gql inspect-backup s3://backups/graphs/
 ```
 
 | Option | Meaning |
@@ -503,8 +504,9 @@ gql aggregate-backup --from-path /backups/films-2027-01-31T10-20-30.backup
 
 | Option | Meaning |
 | --- | --- |
-| `--from-path PATH` | a directory of archives, or the last archive of a chain |
+| `--from-path PATH` | a directory or a folder in cloud storage with archives, or the last archive of a chain |
 | `--keep-old-backup` | do not remove the archives of the chain |
+| `--temp-path DIRECTORY` | for cloud storage, where the archives are while the command works |
 
 For differential archives, a server keeps the transactions of a database from
 its first backup on, in a directory beside the file of the database. In a cluster

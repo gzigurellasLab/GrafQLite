@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
@@ -25,53 +26,41 @@ func cmdAggregateBackup(args []string) {
 	for _, name := range []string{"verbose", "expand-commands", "parallel-recovery"} {
 		flags.Bool(name, false, "")
 	}
-	for _, name := range []string{"temp-path", "additional-config"} {
-		flags.String(name, "", "")
-	}
+	flags.String("additional-config", "", "")
+	temporary := flags.String("temp-path", "", "")
 	databases, err := parseMixed(flags, args)
 	if err == nil {
-		err = aggregateBackups(*from, databases, *keep)
+		err = aggregateBackups(context.Background(), *from, *temporary, databases, *keep)
 	}
 	if err != nil {
 		fatal(err)
 	}
 }
 
-func aggregateBackups(from string, databases []string, keep bool) error {
+func aggregateBackups(ctx context.Context, from, temporary string, databases []string, keep bool) error {
 	if from == "" {
-		return errors.New("--from-path must name an archive, or a directory of archives")
+		return errors.New("--from-path must name an archive, or a folder of archives")
 	}
-	status, err := os.Stat(from)
+	backups, err := openBackups(ctx, from)
 	if err != nil {
 		return err
 	}
-	folder := from
 	var last []storage.BackupFile
-	if !status.IsDir() {
-		if len(databases) != 0 {
-			return errors.New("the name of a database is only for a directory of archives")
-		}
-		information, err := storage.ReadBackupInformation(from)
-		if err != nil {
-			return err
-		}
-		folder, last = filepath.Dir(from), []storage.BackupFile{{Path: from, BackupInformation: information}}
-	}
-	files, _, err := storage.BackupsIn(folder)
-	if err != nil {
-		return err
-	}
-	if status.IsDir() {
-		if len(databases) != 1 {
-			return errors.New("give the name of one database, or a pattern such as 'film*'")
-		}
-		if last, err = latestBackups(files, databases[0]); err != nil {
+	switch {
+	case backups.named != nil && len(databases) != 0:
+		return errors.New("the name of a database is only for a folder of archives")
+	case backups.named != nil:
+		last = []storage.BackupFile{*backups.named}
+	case len(databases) != 1:
+		return errors.New("give the name of one database, or a pattern such as 'film*'")
+	default:
+		if last, err = latestBackups(backups.files, databases[0]); err != nil {
 			return err
 		}
 	}
 	var failures []error
 	for _, file := range last {
-		if err := aggregateBackup(file, files, keep); err != nil {
+		if err := backups.aggregate(ctx, file, temporary, keep); err != nil {
 			failures = append(failures, fmt.Errorf("aggregate %s: %w", file.Database, err))
 		}
 	}
@@ -109,8 +98,9 @@ func latestBackups(files []storage.BackupFile, pattern string) ([]storage.Backup
 	return last, nil
 }
 
-func aggregateBackup(last storage.BackupFile, files []storage.BackupFile, keep bool) error {
-	chain, err := storage.BackupChain(last, files, storage.Until{})
+// aggregate makes one archive of the chain that ends with a file.
+func (b backups) aggregate(ctx context.Context, last storage.BackupFile, temporary string, keep bool) error {
+	chain, err := storage.BackupChain(last, b.files, storage.Until{})
 	if err != nil {
 		return err
 	}
@@ -118,29 +108,35 @@ func aggregateBackup(last storage.BackupFile, files []storage.BackupFile, keep b
 		fmt.Printf("already a full backup: %s\n", last.Path)
 		return nil
 	}
-	archive, err := storage.AggregateChain(chain)
+	workplace, err := b.folder.workplace(temporary)
 	if err != nil {
 		return err
 	}
-	part, err := os.CreateTemp(filepath.Dir(last.Path), ".backup-*")
+	defer os.RemoveAll(workplace) //nolint:errcheck
+	here := slices.Clone(chain)
+	for i, file := range chain {
+		if here[i].Path, err = b.folder.fetch(ctx, file.Path, workplace); err != nil {
+			return err
+		}
+	}
+	archive, err := storage.AggregateChain(here, workplace)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(part.Name()) //nolint:errcheck
-	_, err = part.Write(archive)
-	if err := errors.Join(err, part.Sync(), part.Close()); err != nil {
+	part := filepath.Join(workplace, "archive")
+	if err := writeFile(part, archive); err != nil {
 		return err
 	}
-	commands, err := storage.ReadCommands(last.Path)
+	commands, err := storage.ReadCommands(here[len(here)-1].Path)
 	if err != nil {
 		return err
 	}
 	if commands != "" {
-		if err := storage.AddCommands(part.Name(), commands); err != nil {
+		if err := storage.AddCommands(part, commands); err != nil {
 			return err
 		}
 	}
-	name, err := backupFolder(filepath.Dir(last.Path)).add(context.Background(), part.Name(), last.Database)
+	name, err := b.folder.add(ctx, part, last.Database)
 	if err != nil {
 		return err
 	}
@@ -149,7 +145,17 @@ func aggregateBackup(last storage.BackupFile, files []storage.BackupFile, keep b
 		return nil
 	}
 	for _, file := range chain {
-		err = errors.Join(err, os.Remove(file.Path))
+		err = errors.Join(err, b.folder.remove(ctx, file.Path))
 	}
 	return err
+}
+
+// writeFile writes a file that is on the disk when it returns.
+func writeFile(name string, data []byte) error {
+	out, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(data)
+	return errors.Join(err, out.Sync(), out.Close())
 }
