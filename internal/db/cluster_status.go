@@ -74,6 +74,7 @@ type CopyState struct {
 	Info     DatabaseInfo `json:"info"`
 	Started  time.Time    `json:"started,omitzero"`
 	Failure  string       `json:"failure,omitempty"`
+	Capture  string       `json:"capture,omitempty"` // see DB.ChangeCaptureMode
 }
 
 // RaftMember is a copy on this server as a member of its group. Servers are
@@ -151,7 +152,7 @@ func (d *DB) CopyState() CopyState {
 	if file, ok := d.ds.(*storage.SingleFileStore); ok {
 		_, upstream = file.Upstream()
 	}
-	return CopyState{Version: version, Upstream: upstream, Info: d.Info(), Started: d.started}
+	return CopyState{Version: version, Upstream: upstream, Info: d.Info(), Started: d.started, Capture: d.ChangeCaptureMode()}
 }
 
 // clusterStatusesLocked describes the copies of a database, each on its server.

@@ -314,10 +314,10 @@ func (m *Manager) ClusterProgress(id string) []ServerProgress {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var wanted ClusterDatabase // without members for a dropped database
-	stopped := false
+	stopped, capture := false, "OFF"
 	for name, database := range m.topology.Databases {
 		if database.ID == id {
-			wanted, stopped = *database, m.offline[name]
+			wanted, stopped, capture = *database, m.offline[name], m.captureModeLocked(name)
 		}
 	}
 	var progress []ServerProgress
@@ -328,7 +328,8 @@ func (m *Manager) ClusterProgress(id string) []ServerProgress {
 		one := ServerProgress{Server: server.ID, Address: server.Address, Copy: member || files, Live: m.cluster.isLive(server.ID)}
 		switch {
 		case member && !stopped:
-			one.Done = state.Online && state.Failure == "" && state.Votes == copy.Primary
+			one.Done = state.Online && state.Failure == "" && state.Votes == copy.Primary &&
+				(cmp.Or(state.Capture, "OFF") == capture || wanted.Replica != nil)
 		case member:
 			one.Done = !open && one.Live
 		default:
@@ -398,13 +399,19 @@ func (m *Manager) setOptionInCluster(name, option string, value any) error {
 	})
 }
 
+// captureModeLocked returns how a database has to capture its changes.
+func (m *Manager) captureModeLocked(name string) string {
+	mode, _ := m.databaseOptions[name]["txLogEnrichment"].(string)
+	return cmp.Or(mode, "OFF")
+}
+
 // ApplyOptions gives a database on the server that takes its writes the options
 // of the catalogs.
 func (m *Manager) ApplyOptions(name string, database *DB) error {
 	m.mu.RLock()
-	mode, _ := m.databaseOptions[name]["txLogEnrichment"].(string)
+	mode := m.captureModeLocked(name)
 	m.mu.RUnlock()
-	if mode = cmp.Or(mode, "OFF"); database.ReadOnly() || database.ChangeCaptureMode() == mode {
+	if database.ReadOnly() || database.ChangeCaptureMode() == mode {
 		return nil
 	}
 	return database.SetChangeCaptureMode(mode)
