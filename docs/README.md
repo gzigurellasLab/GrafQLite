@@ -501,14 +501,10 @@ extensions tracked in the gap matrix, not prerequisites for the primary product.
 The primary storage unit is one self-contained `.gqlite` file; database catalogs
 and file-per-database lifecycle/routing are opt-in and must not change standalone
 CLI or Go SDK workflows. Report local behavior and Enterprise differential
-parity separately where no Enterprise oracle is available. The current
-remote-server catalog and snapshot routing do not provide consensus-backed
-replication, primary fencing, or automatic failover; catalog grammar does not
-claim those runtime guarantees. The architecture must preserve an optional
-multi-file path for future sharding or HA without changing the standalone
-single-file contract. Before such a runtime is claimed, it needs explicit
-placement/ownership, replication consistency and fencing, recovery, and RPO/RTO
-contracts; the current catalog is not that runtime. JMX is a separate
+parity separately where no Enterprise oracle is available. Servers can form
+an optional [cluster](clustering.md), which replicates databases by consensus and
+replaces a failed leader by itself. It must not change the standalone
+single-file contract, and the embedded database has none of its code. JMX is a separate
 Neo4j-specific runtime surface; [Prometheus and Graphite](metrics.md) can have
 the metrics.
 
