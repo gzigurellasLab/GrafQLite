@@ -51,7 +51,7 @@ func TestAdministrationCommandsInTransaction(t *testing.T) {
 		}
 		return strings.Join(names, " ")
 	}
-	const create = "CREATE USER ua SET PASSWORD 'password12'"
+	const create = "CREATE USER ua SET PASSWORD 'password12' CHANGE NOT REQUIRED"
 	for _, name := range []string{"neo4j", "system"} {
 		must(open(name), create)
 		if got := users(server); got != "" {
