@@ -9,7 +9,8 @@ deeper operational and verification detail.
 
 For user-facing workflows, start with the [getting started
 guide](getting-started.md). The focused [CLI reference](cli.md),
-[serving and web editor guide](serving.md), [HTTP API](http-api.md), [MCP integration guide](integrations/mcp.md),
+[serving and web editor guide](serving.md), [guide for clusters](clustering.md),
+[HTTP API](http-api.md), [MCP integration guide](integrations/mcp.md),
 and [Go SDK guide](sdk.md) cover the main ways to use GrafQLite without reading
 the developer contracts first.
 
@@ -54,8 +55,7 @@ the matrix's evidence-backed compatibility requirements; reconcile historical
 workflow first: opening, querying, backup, restore, and recovery of one
 `.gqlite` file must not depend on a manager/catalog. Multi-database and
 administration features are optional compatibility layers over independent
-files. Cluster/server behavior that cannot be represented honestly by this
-file-backed product is out of scope, not simulated with misleading state.
+files, and so is a [cluster](clustering.md) of several servers.
 Prioritize implementation by value to the standalone product while keeping
 each additional compatibility claim explicit and tested.
 

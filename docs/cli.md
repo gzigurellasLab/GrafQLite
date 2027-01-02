@@ -194,5 +194,8 @@ directory `dumps`.
 as a new server, which the cluster has to enable. The databases that it had are
 in `DIRECTORY/unbound` then, as `.gqlite` files.
 
+The catalogs, and these archives of them, also have the key for the passwords of
+remote aliases. Keep them as safe as the databases.
+
 Both commands write an archive of what the server knew about its cluster with
 `--archive-path PATH`, and both refuse a server that is running.
