@@ -352,9 +352,8 @@ the React UI, run `npm ci --prefix webapp` once and then
 `npm run build --prefix webapp`, or use `./check.sh frontend` to run the
 complete frontend check and asset freshness validation.
 
-Bolt messages are capped at 8 MiB and the server applies a five-minute
-connection deadline. TLS requires version 1.2 or newer; certificate rotation
-currently requires a process restart. When TLS is not configured, use a
+A client that is not logged in can send Bolt messages of up to 8 MiB, and has
+30 seconds for its login. TLS requires version 1.2 or newer. When TLS is not configured, use a
 TLS-capable reverse proxy or a private network for traffic crossing an
 untrusted network.
 

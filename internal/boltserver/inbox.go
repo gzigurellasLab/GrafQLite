@@ -22,6 +22,8 @@ type inbox struct {
 	waiting [][]byte
 	bytes   int
 	closed  bool
+	idle    bool // the server waits for a message
+	large   bool // the client may send large messages
 	// interrupts counts the waiting messages that stop those before them, and
 	// the end of the connection.
 	interrupts atomic.Int32
@@ -42,7 +44,7 @@ func (b *inbox) interrupted() bool { return b != nil && b.interrupts.Load() != 0
 func (b *inbox) read(r *bufio.Reader) {
 	defer b.close()
 	for {
-		message, err := bolt.ReadMessage(r)
+		message, err := bolt.ReadMessageFrom(r, b.takesLarge)
 		if err != nil || isMessage(message, msgGoodbye) {
 			b.interrupts.Add(1)
 			return
@@ -87,8 +89,11 @@ func (b *inbox) next() []byte {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for !b.closed && len(b.waiting) == 0 {
+		b.idle = true
+		b.changed.Broadcast()
 		b.changed.Wait()
 	}
+	b.idle = false
 	if len(b.waiting) == 0 {
 		return nil
 	}
@@ -98,6 +103,25 @@ func (b *inbox) next() []byte {
 	b.bytes -= len(message)
 	b.changed.Broadcast()
 	return message
+}
+
+// allowLarge tells whether the client may send large messages, which those do
+// that are logged in.
+func (b *inbox) allowLarge(allowed bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.large = allowed
+}
+
+// takesLarge tells whether the client may send a large message after those that
+// wait. One of them can be its login.
+func (b *inbox) takesLarge() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for !b.large && !b.closed && (len(b.waiting) != 0 || !b.idle) {
+		b.changed.Wait()
+	}
+	return b.large
 }
 
 func (b *inbox) close() {

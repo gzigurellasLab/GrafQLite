@@ -110,6 +110,7 @@ func (s *Server) serve(conn net.Conn, from origin) {
 				deadline = time.Now().Add(loginTimeout) // after a LOGOFF
 			}
 			loggedIn = now
+			cs.inbox.allowLarge(now)
 			_ = conn.SetDeadline(deadline)
 		}
 
