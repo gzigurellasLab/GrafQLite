@@ -32,8 +32,12 @@ type column struct {
 	group   string // of ids
 	options map[string]string
 	// value returns what a property gets. It is nil if the column has no property.
-	value  func(text string) (any, error)
-	isText bool // an empty field is a value
+	value     func(text string) (any, error)
+	list      func(texts []string) (any, error) // the same for a list or a vector, or nil
+	isText    bool                              // an empty field is a value
+	isInteger bool
+	isDate    bool
+	untyped   bool // the header has no type, and a value of Parquet keeps its own
 }
 
 // headerError is the error for a header that cannot be understood.
@@ -106,7 +110,7 @@ func (o *Options) parseColumn(text string) (column, error) {
 	if colon := lastColon(rest); colon >= 0 {
 		c.name, kind = rest[:colon], rest[colon+1:]
 	} else {
-		c.name = rest
+		c.name, c.untyped = rest, true
 	}
 	if open := strings.IndexByte(kind, '('); open >= 0 && strings.HasSuffix(kind, ")") {
 		c.group, kind = kind[open+1:len(kind)-1], kind[:open]
@@ -139,6 +143,8 @@ func (o *Options) parseColumn(text string) (column, error) {
 		kind = o.IDType
 		if given := c.options["id-type"]; given != "" {
 			kind = strings.ToLower(given)
+		} else {
+			c.untyped = kind == "string" // which is also the default
 		}
 	} else if c.group != "" {
 		return c, fmt.Errorf("%q: only an id has a group", text)
@@ -150,7 +156,9 @@ func (o *Options) parseColumn(text string) (column, error) {
 		return c, fmt.Errorf("%q: %w", text, err)
 	}
 	c.value, c.isText = value, kind == "string" || kind == "char"
-	return c, nil
+	c.isDate, c.isInteger = kind == "date", slices.Contains([]string{"int", "integer", "long", "short", "byte"}, kind)
+	c.list, err = o.textsConverter(kind, c.options)
+	return c, err
 }
 
 // lastColon returns the place of the last colon that is not in a group.

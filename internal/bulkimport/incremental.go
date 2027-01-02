@@ -78,7 +78,7 @@ func (i *importer) change(from, to string) (Counts, error) {
 type identity struct {
 	label      string
 	properties []string
-	values     []func(text string) (any, error)
+	columns    []column // for these properties
 }
 
 // readConstraints finds the properties that are good for ids.
@@ -120,7 +120,7 @@ func (i *importer) identify(path string, columns []column) error {
 			id.label = label
 		}
 		group = c.group
-		id.properties, id.values = append(id.properties, c.name), append(id.values, c.value)
+		id.properties, id.columns = append(id.properties, c.name), append(id.columns, c)
 	}
 	if id.label == "" {
 		return headerError(path, "nodes need a column :ID")
@@ -136,15 +136,15 @@ func (i *importer) identify(path string, columns []column) error {
 
 // node returns the node with an id.
 func (i *importer) node(r record, kind columnKind) (number uint64, found bool, err error) {
-	var texts []string
+	var parts []any
 	group := ""
 	for n, c := range r.columns {
-		if text, present := r.field(n); present && c.kind == kind {
-			texts, group = append(texts, text), c.group
+		if value := r.value(n); value != nil && c.kind == kind {
+			parts, group = append(parts, value), c.group
 		}
 	}
 	if i.IDType == "actual" {
-		number, err := strconv.ParseUint(strings.Join(texts, ""), 10, 63)
+		number, err := strconv.ParseUint(strings.Join(textsOf(parts), ""), 10, 63)
 		return number, err == nil && i.graph.Node(number) != nil, err
 	}
 	identities := i.found[group]
@@ -152,12 +152,12 @@ func (i *importer) node(r record, kind columnKind) (number uint64, found bool, e
 		identities = identities[len(identities)-1:] // of this file
 	}
 	for _, id := range identities {
-		if len(id.properties) != len(texts) {
-			return 0, false, fmt.Errorf("the id has %d parts, and not %d", len(id.properties), len(texts))
+		if len(id.properties) != len(parts) {
+			return 0, false, fmt.Errorf("the id has %d parts, and not %d", len(id.properties), len(parts))
 		}
 		values := map[string]any{}
-		for n, text := range texts {
-			if values[id.properties[n]], err = id.values[n](text); err != nil {
+		for n, part := range parts {
+			if values[id.properties[n]], err = id.columns[n].convert(part); err != nil {
 				return 0, false, errors.New(strings.TrimPrefix(err.Error(), "cypher: "))
 			}
 		}

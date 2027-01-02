@@ -492,6 +492,9 @@ func fnToFloat(args []any) (any, error) {
 	}
 }
 
+// Text returns the text of a value, as toString() does.
+func Text(value any) string { return neo4jStringify(value) }
+
 func neo4jStringify(v any) string {
 	switch t := v.(type) {
 	case nil:

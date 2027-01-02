@@ -57,6 +57,20 @@ func parseFloat(text string) (float64, error) {
 }
 
 func (o *Options) listConverter(kind string, options map[string]string) (func(string) (any, error), error) {
+	convert, err := o.textsConverter(kind+"[]", options)
+	return func(text string) (any, error) { return convert(strings.Split(text, string(o.ArrayDelimiter))) }, err
+}
+
+// textsConverter returns the function that reads the elements of a list or a
+// vector. It is nil for the other types.
+func (o *Options) textsConverter(kind string, options map[string]string) (func([]string) (any, error), error) {
+	if kind == "vector" {
+		return o.coordinatesConverter(options)
+	}
+	kind, isList := strings.CutSuffix(kind, "[]")
+	if !isList {
+		return nil, nil
+	}
 	if kind == "vector" || strings.HasSuffix(kind, "[]") {
 		return nil, fmt.Errorf("%s[] is not a type", kind)
 	}
@@ -64,8 +78,7 @@ func (o *Options) listConverter(kind string, options map[string]string) (func(st
 	if err != nil {
 		return nil, err
 	}
-	return func(text string) (any, error) {
-		parts := strings.Split(text, string(o.ArrayDelimiter))
+	return func(parts []string) (any, error) {
 		values := make([]any, len(parts))
 		for i, part := range parts {
 			if values[i], err = element(part); err != nil {
@@ -151,6 +164,11 @@ var coordinateTypes = map[string]string{
 }
 
 func (o *Options) vectorConverter(options map[string]string) (func(string) (any, error), error) {
+	convert, err := o.coordinatesConverter(options)
+	return func(text string) (any, error) { return convert(strings.Split(text, string(o.VectorDelimiter))) }, err
+}
+
+func (o *Options) coordinatesConverter(options map[string]string) (func([]string) (any, error), error) {
 	coordinateType := coordinateTypes[strings.ToLower(options["coordinatetype"])]
 	dimensions, err := strconv.Atoi(options["dimensions"])
 	if coordinateType == "" || err != nil || dimensions < 1 || dimensions > 4096 {
@@ -159,10 +177,9 @@ func (o *Options) vectorConverter(options map[string]string) (func(string) (any,
 	if o.VectorDelimiter == o.Delimiter {
 		return nil, errors.New("the delimiter of vectors must be another character than the delimiter of fields")
 	}
-	return func(text string) (any, error) {
-		parts := strings.Split(text, string(o.VectorDelimiter))
+	return func(parts []string) (any, error) {
 		if len(parts) != dimensions {
-			return nil, fmt.Errorf("%q has %d coordinates, not %d", text, len(parts), dimensions)
+			return nil, fmt.Errorf("%q has %d coordinates, not %d", strings.Join(parts, string(o.VectorDelimiter)), len(parts), dimensions)
 		}
 		numbers := make([]any, len(parts))
 		for i, part := range parts {
