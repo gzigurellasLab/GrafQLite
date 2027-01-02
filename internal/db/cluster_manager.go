@@ -89,6 +89,17 @@ func (c *clusterMember) copyOn(server, id string) (CopyState, bool) {
 	return c.view.Copy(server, id)
 }
 
+func (c *clusterMember) hasFiles(server, id string) bool {
+	return c.view != nil && c.view.HasFiles(server, id)
+}
+
+// mayGet tells which servers can get a new copy of a database. One that still
+// has an old copy must leave the group of the database before, as the others
+// can need it until then.
+func (c *clusterMember) mayGet(id string) func(server string) bool {
+	return func(server string) bool { return c.isLive(server) && !c.hasFiles(server, id) }
+}
+
 func (c *clusterMember) store() clusterStore { return clusterStore{singleFileSchemaStore{c.file}, c} }
 
 func (c *clusterMember) close() error {

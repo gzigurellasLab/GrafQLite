@@ -13,6 +13,7 @@ import (
 // serveBolt gives each server a Bolt port. The password of the user neo4j is
 // password0 for the first server, password1 for the second, and so on.
 func (s *testServers) serveBolt() {
+	s.ports = make([]net.Listener, len(s.nodes))
 	s.prepare = func(i int, node *Node) {
 		server := boltserver.NewServerWithManagerAndAuth(node.Manager(), "test", "neo4j", "password"+string(rune('0'+i)))
 		if s.withoutUsers {
@@ -23,7 +24,7 @@ func (s *testServers) serveBolt() {
 			s.t.Fatal(err)
 		}
 		go func() { _ = server.Serve(listener) }()
-		s.t.Cleanup(func() { _ = listener.Close() })
+		s.ports[i] = listener
 	}
 	for i := range s.addresses {
 		s.addresses[i].Bolt = freeAddress(s.t)

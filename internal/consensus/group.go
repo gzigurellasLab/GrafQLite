@@ -109,6 +109,11 @@ type Group struct {
 	captured *raftpb.Snapshot // is ready to be sent
 	capture  bool             // the applier is asked for a snapshot
 
+	// Only run uses lead and settled. The leader is known to others when it has
+	// confirmed something itself, as it then knows all that came before.
+	lead    uint64
+	settled uint64 // the term of the last confirmed entry
+
 	actions chan func()
 	applier applier
 	leader  atomic.Uint64
@@ -415,7 +420,8 @@ func (g *Group) run() {
 
 func (g *Group) handle(ready raft.Ready) error {
 	if ready.SoftState != nil {
-		g.leader.Store(ready.Lead)
+		g.lead = ready.Lead
+		g.announceLeader()
 	}
 	restore := !raft.IsEmptySnap(ready.Snapshot)
 	if restore {
@@ -445,10 +451,20 @@ func (g *Group) handle(ready raft.Ready) error {
 			next.data, next.members = nil, g.node.ApplyConfChange(change)
 			g.members.Store(next.members)
 		}
+		g.settled = entry.GetTerm()
 		tasks = append(tasks, next)
 	}
 	g.applier.add(tasks...)
+	g.announceLeader()
 	return nil
+}
+
+func (g *Group) announceLeader() {
+	leader := g.lead
+	if leader == g.config.ID && g.settled != g.node.BasicStatus().GetTerm() {
+		leader = 0
+	}
+	g.leader.Store(leader)
 }
 
 // findCommands notes which entries have the commands that wait. A command that

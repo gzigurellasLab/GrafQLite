@@ -410,6 +410,30 @@ func TestLeaderHandsOver(t *testing.T) {
 	}
 }
 
+// A server must not say that it leads before it knows the members again, as
+// others then believe that they do not belong to the group anymore.
+func TestNewLeaderKnowsTheMembers(t *testing.T) {
+	c := newTestCluster(t, 1)
+	c.write("a")
+	c.start(2)
+	must(t, c.group(1).SetMember(t.Context(), 2, Primary))
+	for range 10 {
+		c.stop(1)
+		c.stop(2)
+		groups := []*Group{c.start(1), c.start(2)}
+		for led := false; !led; {
+			for i, group := range groups {
+				if group.Leader() == uint64(i+1) {
+					led = true
+					if members := group.Members(); len(members) != 2 {
+						t.Fatalf("the new leader %d knows only the members %v", i+1, members)
+					}
+				}
+			}
+		}
+	}
+}
+
 // After a start, the state has more entries than the server has read again from
 // its log. Another server that gets this state must not apply them once more.
 func TestStateOfAServerThatHasJustStarted(t *testing.T) {
