@@ -274,6 +274,7 @@ var ErrQueryTerminated = errors.New("cypher: query terminated")
 // pattern comprehension) and query parameters.
 type EvalCtx struct {
 	membership                         membership
+	growing                            growingList
 	checks                             int // calls of checkCancelled
 	memory                             *TransactionMemory
 	evaluations                        int // calls of evalExpr
