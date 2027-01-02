@@ -1,11 +1,11 @@
 package cypher
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
 
@@ -137,8 +137,8 @@ func evalShortestPath(r row, ctx *EvalCtx, expression PatternCompExpr) (any, err
 	if start == nil || end == nil {
 		return nil, nil
 	}
-	if start == end && pattern.Elements[1].(RelElem).MinHops != 0 {
-		return nil, errShortestPathToSameNode
+	if start == end && pattern.Elements[1].(RelElem).MinHops != 0 && settingNamed(sameEndsSetting).current() != "false" {
+		return nil, shortestPathToSameNode()
 	}
 	frames, err := matchInExpression(r, ctx, pattern)
 	if err != nil {
@@ -157,15 +157,26 @@ func evalShortestPath(r row, ctx *EvalCtx, expression PatternCompExpr) (any, err
 	return paths[0], nil
 }
 
-var errShortestPathToSameNode = errors.New("cypher: The shortest path algorithm does not work when the start and end nodes are the same. " +
-	"This can happen if you perform a shortestPath search after a cartesian product that might have the same start and end nodes " +
-	"for some of the rows passed to shortestPath. If you want the path between two common nodes, use a variable length pattern, " +
-	"order by the path length and limit to one result.")
+// ShortestPathError says why a search for a shortest path does not go on.
+type ShortestPathError struct {
+	message string
+	status  *gqlstatus.Status
+}
+
+func (e *ShortestPathError) Error() string                { return "cypher: " + e.message }
+func (e *ShortestPathError) GQLStatus() *gqlstatus.Status { return e.status }
+
+func shortestPathToSameNode() error {
+	return &ShortestPathError{"The shortest path algorithm does not work when the start and end nodes are the same. " +
+		"This can happen if you perform a shortestPath search after a cartesian product that might have the same start and end nodes " +
+		"for some of the rows passed to shortestPath. If you want the path between two common nodes, use a variable length pattern, " +
+		"order by the path length and limit to one result.", gqlstatus.New("51N23")}
+}
 
 // checkShortestPathEnds fails if a row can use one node as the start and the
 // end of the pattern, and the predicate of the MATCH does not exclude it.
 func checkShortestPathEnds(g *graph.Graph, ctx *EvalCtx, rows []row, pattern Pattern, where Expr) error {
-	if pattern.ShortestPath == "" {
+	if pattern.ShortestPath == "" || settingNamed(sameEndsSetting).current() == "false" {
 		return nil
 	}
 	start, end := pattern.Elements[0].(NodeElem), pattern.Elements[2].(NodeElem)
@@ -232,7 +243,7 @@ func checkShortestPathEnds(g *graph.Graph, ctx *EvalCtx, rows []row, pattern Pat
 			if skip, err := excluded(r, node); err != nil {
 				return err
 			} else if !skip {
-				return errShortestPathToSameNode
+				return shortestPathToSameNode()
 			}
 		}
 	}

@@ -279,6 +279,8 @@ var conditions = map[string]condition{
 	"50N12": {processing, "constraint drop failed", "Unable to drop '%s'."},
 	"42N53": {syntax, "unsafe usage of repeatable elements", "The quantified path pattern may yield an infinite number of rows under match mode 'REPEATABLE ELEMENTS'. Add an upper bound to the quantified path pattern."},
 	"42I80": {syntax, "invalid grouping element", "The grouping element '%s' is not a valid grouping key. A grouping element that references the projection item alias `%s` must be a simple variable reference."},
+	"51N22": {"system configuration or operation exception", "exhaustive shortest path search disabled", "Finding the shortest path for the given pattern requires an exhaustive search. To enable exhaustive searches, set 'cypher.forbid_exhaustive_shortestpath' to false."},
+	"51N23": {"system configuration or operation exception", "cyclic shortest path search disabled", "Cannot find the shortest path when the start and end nodes are the same. To enable this behavior, set 'dbms.cypher.forbid_shortestpath_common_nodes' to false."},
 	"51N26": {"system configuration or operation exception", "not supported in this version", "%s is not available. This implementation of Cypher does not support %s."},
 	"51N27": {"system configuration or operation exception", "not supported in this edition", "%s is not supported in %s."},
 	"51N33": {"system configuration or operation exception", "replication error", "This member failed to replicate transaction, try again."},

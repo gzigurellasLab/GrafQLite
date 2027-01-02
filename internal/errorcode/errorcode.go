@@ -63,7 +63,7 @@ func Of(err error) string {
 	if errors.As(err, new(*cypher.CSVSourceError)) {
 		return "Neo.ClientError.Statement.ExternalResourceFailed"
 	}
-	if errors.As(err, new(*cypher.CSVError)) {
+	if errors.As(err, new(*cypher.CSVError)) || errors.As(err, new(*cypher.ShortestPathError)) {
 		return "Neo.DatabaseError.Statement.ExecutionFailed"
 	}
 	var token *cypher.TokenNameError
