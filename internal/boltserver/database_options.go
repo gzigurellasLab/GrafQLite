@@ -1,12 +1,14 @@
 package boltserver
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 // readCreateOptions checks the options of CREATE DATABASE. It returns the
@@ -16,6 +18,7 @@ func readCreateOptions(name string, options map[string]any, cypher25 bool) (seed
 		return argumentError("Failed to create the specified database '%s': "+format, append([]any{name}, args...)...)
 	}
 	stored = map[string]any{}
+	var until storage.Until
 	given := map[string]string{}
 	for _, key := range slices.Sorted(maps.Keys(options)) {
 		value := options[key]
@@ -36,7 +39,10 @@ func readCreateOptions(name string, options map[string]any, cypher25 bool) (seed
 		case "existingdataseedserver", "existingdataseedinstance":
 			seed.Server = text
 		case "seedrestoreuntil":
-			return seed, nil, wrong("the option '%s' needs a chain of backups. Only a single archive is supported.", key)
+			if until, err = readUntil(value); err != nil {
+				return seed, nil, wrong("%s.", err)
+			}
+			continue
 		case "seedsourcedatabase":
 			if !cypher25 {
 				return seed, nil, wrong("the option '%s' needs Cypher 25.", key)
@@ -66,7 +72,7 @@ func readCreateOptions(name string, options map[string]any, cypher25 bool) (seed
 		return seed, nil, wrong("the options 'seedURI' and 'existingDataSeedServer' exclude each other.")
 	}
 	if !found {
-		for _, option := range []string{"existingData", "seedConfig", "seedCredentials", "seedSourceDatabase"} {
+		for _, option := range []string{"existingData", "seedConfig", "seedCredentials", "seedRestoreUntil", "seedSourceDatabase"} {
 			if _, alone := given[strings.ToLower(option)]; alone && !(option == "existingData" && (cypher25 || seed.Server != "")) {
 				return seed, nil, wrong("the option '%s' needs 'seedURI'.", option)
 			}
@@ -77,7 +83,22 @@ func readCreateOptions(name string, options map[string]any, cypher25 bool) (seed
 	if err != nil {
 		return seed, nil, wrong("%s.", err)
 	}
+	read.Until = until
 	return read, stored, nil
+}
+
+// readUntil reads the end of the transactions that a new database takes from a
+// chain of archives.
+func readUntil(value any) (storage.Until, error) {
+	switch value := value.(type) {
+	case int64:
+		if value > 0 {
+			return storage.Until{Transaction: uint64(value)}, nil
+		}
+	case cypher.DateTimeValue:
+		return storage.Until{Time: value.Time()}, nil
+	}
+	return storage.Until{}, errors.New("the option 'seedRestoreUntil' must be a datetime, or the position of a transaction, which is above 0")
 }
 
 func isCypher25(params cypher.Params) bool {

@@ -104,7 +104,7 @@ func (m *Manager) fetchNewestArchive(ctx context.Context, path string, source Re
 		return err
 	}
 	defer remove()
-	return m.restoreForReplica(ctx, archive, archiveName(address), path, source)
+	return m.restoreForReplica(ctx, archive, filepath.Base(archive), path, source)
 }
 
 func archiveName(address string) string {

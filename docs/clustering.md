@@ -207,13 +207,26 @@ CREATE DATABASE films OPTIONS {seedURI: 's3://backups/films-2027-01-31T10-20-30.
 ```
 
 The address can also be a path, or begin with `file:`, `gs:` or `azb:`.
-`server://name/file` is a file in the directory `seeds` of a server. `http:`,
-`https:` and `ftp:` need another value of
-`dbms.databases.seed_from_uri_providers`. **Whoever may create databases can read
-archives with the credentials of the servers.** The archives are
-those of GrafQLite. It cannot read the backups of Neo4j. A `.gqlite` file that no
-program has open can take the place of an archive, such as one that `gql import`
-has made.
+`server://name/file` is a file in the directory `seeds` of a server. An address
+that ends with `/` stands for the newest archive of the database in this folder,
+or of the one that `seedSourceDatabase` names. For a differential archive, the
+server takes the archives that it continues from the same folder. With
+`seedRestoreUntil`, the database has only the transactions before a time or
+before the position of a transaction:
+
+```cypher
+CYPHER 25 CREATE DATABASE films OPTIONS {
+  seedURI: 's3://backups/films-2027-01-31T10-20-30.backup',
+  seedRestoreUntil: datetime('2027-01-31T09:00:00Z')
+};
+```
+
+`http:`, `https:` and `ftp:` need another value of
+`dbms.databases.seed_from_uri_providers`, and always the address of a single full
+archive. **Whoever may create databases can read archives with the credentials
+of the servers.** The archives are those of GrafQLite. It cannot read the backups
+of Neo4j. A `.gqlite` file that no program has open can take the place of an
+archive, such as one that `gql import` has made.
 
 ## Replicas in another cluster
 

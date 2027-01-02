@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -363,8 +364,23 @@ func copiesOf(expression Expr, params Params) (int, error) {
 // Options returns the options that CREATE or ALTER sets, or nil without any.
 func (c *DatabaseCommand) Options(params Params) (map[string]any, error) {
 	if c.options != nil {
-		options, err := commandMap("OPTIONS", c.options, params)
-		return maps.Clone(options), err
+		value, typed, err := commandValues(c.options, params)
+		if err != nil {
+			return nil, err
+		}
+		options, isMap := value.(map[string]any)
+		if !isMap {
+			return nil, errors.New("OPTIONS must be a map")
+		}
+		options = maps.Clone(options)
+		if typed, isMap := typed.(map[string]any); isMap {
+			for name, value := range typed {
+				if at, isTime := value.(DateTimeValue); isTime {
+					options[name] = at
+				}
+			}
+		}
+		return options, nil
 	}
 	if c.set == nil {
 		return nil, nil
