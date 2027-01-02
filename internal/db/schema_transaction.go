@@ -8,15 +8,18 @@ import (
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
-// A transaction cannot contain both schema commands and writes.
-var (
-	ErrSchemaAfterWrite = errors.New("Tried to execute Schema modification after executing Write query")
-	ErrWriteAfterSchema = errors.New("Tried to execute Write query after executing Schema modification")
-)
+// MixedStatements returns the error of a query of a kind that cannot follow the
+// previous ones of its transaction.
+func MixedStatements(query, kind, previous string) error {
+	query, _ = cypher.HidePasswords(query, nil)
+	return commandErrorf("Neo.ClientError.Transaction.ForbiddenDueToTransactionType",
+		"Tried to execute %s after executing %s", kind, previous).with(gqlstatus.New("25N01", query))
+}
 
 var (
 	schemaCommandRE = regexp.MustCompile(`(?i)^(?:(?:CREATE|DROP)\s+(?:(?:RANGE|TEXT|POINT|LOOKUP|FULLTEXT|VECTOR|BTREE)\s+)?(?:INDEX|CONSTRAINT)\b\s*[^=\s]|ALTER\s+CURRENT\s+GRAPH\s+TYPE\b|CALL\s+db\.index\.vector\.createNodeIndex\b)`)
@@ -153,9 +156,9 @@ func (d *DB) newWorkingSchema(txn *WorkingTxn) *workingSchema {
 }
 
 // StartWrite records that the transaction executes a write query.
-func (txn *WorkingTxn) StartWrite() error {
+func (txn *WorkingTxn) StartWrite(query string) error {
 	if txn.usedSchema {
-		return ErrWriteAfterSchema
+		return MixedStatements(query, "Write query", txn.Kind())
 	}
 	txn.usedWrite = true
 	return nil
@@ -178,7 +181,7 @@ func (d *DB) QueryWorkingCommand(txn *WorkingTxn, query string, params cypher.Pa
 	changesSchema := schemaCommandRE.MatchString(commandText(query))
 	if changesSchema {
 		if txn.usedWrite {
-			return nil, ErrSchemaAfterWrite
+			return nil, MixedStatements(query, "Schema modification", txn.Kind())
 		}
 		txn.usedSchema = true
 	}

@@ -30,6 +30,7 @@ const (
 
 var conditions = map[string]condition{
 	"G1001": {dependent, "edges still exist", ""},
+	"25N01": {invalidTx, "invalid combination of statement types", "Failed to execute the query '%s' due to conflicting statement types (read query, write query, schema modification, or administration command). To execute queries in the same transaction, they must be either of the same type, or be a combination of schema modifications and read commands."},
 	"25N13": {invalidTx, "cannot access entity after removal", "A %s was accessed after being deleted in this transaction. Verify the transaction statements."},
 	"25N14": {invalidTx, "transaction termination client error", "The transaction has been terminated. Retry your operation in a new transaction, and you should see a successful result. Reason: %s"},
 	"25N17": {invalidTx, "implicit transaction required", "The attempted operation requires an implicit transaction."},

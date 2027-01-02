@@ -194,6 +194,17 @@ func (t *CompositeTransaction) StartChange(name string) error {
 	return nil
 }
 
+// Kind is WorkingTxn.Kind for the graph that the transaction changes.
+func (t *CompositeTransaction) Kind() string {
+	if member := t.local[t.written]; member != nil {
+		return member.txn.Kind()
+	}
+	if t.written != "" {
+		return "Write query"
+	}
+	return t.Root.Kind()
+}
+
 // Commit commits the changes, and returns the name of the changed graph or "".
 func (t *CompositeTransaction) Commit() (string, error) {
 	defer t.Rollback()

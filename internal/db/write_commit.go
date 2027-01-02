@@ -241,7 +241,7 @@ func (d *DB) runWorking(txn *WorkingTxn, query *cypher.Query, src string, params
 		return nil, fmt.Errorf("this command is not supported in an explicit transaction")
 	}
 	if write {
-		if err := txn.StartWrite(); err != nil {
+		if err := txn.StartWrite(src); err != nil {
 			return nil, err
 		}
 	}
