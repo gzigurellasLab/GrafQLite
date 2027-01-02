@@ -131,7 +131,8 @@ func Open(config Config) (*Node, error) {
 	n := &Node{
 		config: config, manager: manager, self: self, state: *current,
 		peers: map[string]peer{}, copies: map[string]*databaseCopy{}, asking: map[string]bool{}, wake: make(chan struct{}, 1), changed: make(chan struct{}, 1),
-		client: &http.Client{Transport: &http.Transport{TLSClientConfig: config.TLS, MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute}},
+		// Each has its own configuration, as an http.Server changes the one it gets.
+		client: &http.Client{Transport: &http.Transport{TLSClientConfig: config.TLS.Clone(), MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute}},
 	}
 	n.ctx, n.cancel = context.WithCancel(context.Background())
 	n.readCatalogs()
@@ -140,7 +141,7 @@ func Open(config Config) (*Node, error) {
 		found, err := n.addressOf(group, number)
 		return found.Raft, err
 	}})
-	n.server = &http.Server{Handler: n.handler(), TLSConfig: config.TLS, ReadHeaderTimeout: 10 * time.Second}
+	n.server = &http.Server{Handler: n.handler(), TLSConfig: config.TLS.Clone(), ReadHeaderTimeout: 10 * time.Second}
 	return n, nil
 }
 
