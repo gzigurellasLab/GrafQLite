@@ -7,12 +7,13 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
-// catalogChanges are the commands on databases and aliases in an explicit
+// catalogChanges are the commands on databases, aliases and servers in an explicit
 // transaction. They run when it commits; until then it only checks them.
 type catalogChanges struct {
 	server   *Server // the one that will run them
 	kinds    map[string]nameKind
 	commands []*databaseCommand
+	servers  map[string]bool // new names
 }
 
 // kindOfName tells what a name stands for after the commands.
@@ -32,15 +33,54 @@ func (c *catalogChanges) setKind(verb, name string, kind nameKind) {
 	}
 }
 
-// add checks a command on a database or on an alias for the end of the
+// add checks a command on a database, an alias or a server for the end of the
 // transaction. It reports whether the text is one.
-func (c *catalogChanges) add(text string, params cypher.Params) (handled bool, err error) {
+func (c *catalogChanges) add(text string, params cypher.Params) (result *cypher.Result, handled bool, err error) {
+	if command, err := cypher.ParseServerCommand(text); command != nil || err != nil {
+		if err == nil {
+			result, err = c.addServerCommand(command, params)
+		}
+		return result, true, err
+	}
+	handled, err = c.addCommand(text, params)
+	return &cypher.Result{}, handled, err
+}
+
+// addServerCommand finds wrong names and options. The state of a server can
+// still be a wrong one at the end of the transaction.
+func (c *catalogChanges) addServerCommand(unresolved *cypher.ServerCommand, params cypher.Params) (*cypher.Result, error) {
+	if c.server.manager == nil {
+		return nil, errNoCatalog
+	}
+	command, err := resolveServerCommand(unresolved, params)
+	if err != nil {
+		return nil, err
+	}
+	switch command.Verb {
+	case "ENABLE", "ALTER", "RENAME", "DROP":
+		if name := command.names[0]; !c.servers[name] {
+			if err := c.server.manager.CheckServer(command.Verb, name, command.options); err != nil {
+				return nil, err
+			}
+		}
+	}
+	switch command.Verb {
+	case "CREATE":
+		c.servers[command.names[0]] = true
+	case "RENAME":
+		c.servers[command.newName] = true
+	case "REALLOCATE", "DEALLOCATE":
+		if len(c.servers) == 0 {
+			return c.server.changeServers(&cypher.ServerCommand{Verb: command.Verb, Names: command.Names, DryRun: true}, params)
+		}
+	}
+	return &cypher.Result{}, nil
+}
+
+func (c *catalogChanges) addCommand(text string, params cypher.Params) (handled bool, err error) {
 	if command, err := cypher.ParseDatabaseCommand(text); command != nil || err != nil {
 		if err != nil {
 			return true, err
-		}
-		if command.Wait != nil {
-			return false, nil
 		}
 		return true, c.addDatabaseCommand(command, params)
 	}

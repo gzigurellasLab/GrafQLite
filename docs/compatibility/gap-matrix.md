@@ -5999,9 +5999,10 @@ fails with `Neo.TransientError.General.DatabaseUnavailable`
 language of the session's database applies to every query without a `CYPHER`
 prefix, in explicit transactions and for `SHOW` and administration commands too
 (`TestDefaultLanguageOfDatabases`, `TestPositionsWithDefaultLanguage`).
-Commands on databases and aliases also work in explicit transactions. They are
-checked at once and run when the transaction commits; `WAIT` and commands on
-servers need an auto-commit transaction (`TestDatabaseCommandsInTransactions`).
+Commands on databases, aliases and servers also work in explicit transactions.
+They are checked at once and run when the transaction commits
+(`TestDatabaseCommandsInTransactions`, `TestServerCommandsInTransactions`). A
+command with `WAIT` commits the transaction (`TestWaitInTransactions`).
 The home database of a user may be one that does not exist yet: the command
 gives notification `00N50`, and until then the user has to name a database
 (`TestHomeDatabaseThatDoesNotExist`). An auth provider that is not configured

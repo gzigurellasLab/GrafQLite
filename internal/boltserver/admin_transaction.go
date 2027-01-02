@@ -141,10 +141,6 @@ func (s *Server) executeAdministrationInTransaction(cs *connState, query string,
 	if cs.usedGraph {
 		return nil, true, transactionTypeError("Administration command", cs.txn.Kind())
 	}
-	if databaseCommandRE.MatchString(text) && !canRunInTransaction(text) {
-		return nil, true, newStatementError("Neo.ClientError.Transaction.ForbiddenDueToTransactionType",
-			"This command cannot run in an explicit transaction. Use an auto-commit transaction: "+text)
-	}
 	if cs.adminTxn == nil {
 		cs.adminTxn = &adminTransaction{}
 	}
@@ -154,28 +150,26 @@ func (s *Server) executeAdministrationInTransaction(cs *connState, query string,
 		s.usersMu.RUnlock()
 	}
 	result, handled, err := cs.adminTxn.view.administer(cs, query, params)
+	if command, _ := cypher.ParseDatabaseCommand(text); err == nil && command != nil && command.Wait != nil {
+		// It has to run now, so it commits the transaction and begins another one.
+		if err := s.commitAdministration(cs); err != nil {
+			return nil, true, err
+		}
+		cs.adminTxn = &adminTransaction{}
+		return s.executeAdminQueryWithParams(cs, query, params)
+	}
 	if err == nil && handled && !strings.HasPrefix(strings.ToUpper(text), "SHOW") {
 		cs.adminTxn.commands = append(cs.adminTxn.commands, adminCommand{query, params})
 	}
 	return result, handled, err
 }
 
-// canRunInTransaction reports whether a command on the catalog can run in an
-// explicit transaction: one on a database or on an alias that does not wait.
-func canRunInTransaction(text string) bool {
-	if command, err := cypher.ParseDatabaseCommand(text); command != nil || err != nil {
-		return err != nil || command.Wait == nil
-	}
-	command, err := cypher.ParseAliasCommand(text)
-	return command != nil || err != nil
-}
-
 // administer executes a command on the view of a transaction. Commands on the
 // catalog are only checked.
 func (view *Server) administer(cs *connState, query string, params cypher.Params) (*cypher.Result, bool, error) {
 	text, _ := administrationCommand(query)
-	if handled, err := view.catalog.add(text, params); handled {
-		return &cypher.Result{}, true, err
+	if result, handled, err := view.catalog.add(text, params); handled {
+		return result, true, err
 	}
 	return view.executeAdminQueryWithParams(cs, query, params)
 }
@@ -185,7 +179,7 @@ func (view *Server) administer(cs *connState, query string, params cypher.Params
 func (s *Server) administrationViewLocked() *Server {
 	view := &Server{
 		db: s.db, manager: s.manager, version: s.version,
-		catalog:                    &catalogChanges{server: s, kinds: map[string]nameKind{}},
+		catalog:                    &catalogChanges{server: s, kinds: map[string]nameKind{}, servers: map[string]bool{}},
 		users:                      copyUsers(s.users),
 		rolePrivileges:             make(map[string][]Privilege, len(s.rolePrivileges)),
 		immutableRoles:             make(map[string]bool, len(s.immutableRoles)),

@@ -101,8 +101,8 @@ func TestAdministrationCommandsInTransaction(t *testing.T) {
 	if err := run(open("system"), "RETURN 1"); err == nil || boltErrorCode(err) != "Neo.ClientError.Statement.SemanticError" {
 		t.Errorf("a graph query on system: %v", err)
 	}
-	if err := run(open("system"), "CREATE DATABASE other WAIT"); err == nil || !strings.Contains(err.Error(), "explicit transaction") {
-		t.Errorf("a database command: %v", err)
+	if err := run(open("system"), "CREATE DATABASE other WAIT"); err == nil || !strings.Contains(err.Error(), "single database file") {
+		t.Errorf("a database command for a server with one file: %v", err)
 	}
 	reader := open("neo4j")
 	reader.principal, reader.roles = "ua", []string{"reader"}
