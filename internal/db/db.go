@@ -516,10 +516,15 @@ func (d *DB) archive() ([]byte, error) {
 }
 
 // RestoreArchive restores a single-file backup container into a new database
-// directory and validates the archive contents before returning.
+// directory and validates the archive contents before returning. A database in
+// a single file is an archive too, if nobody has it open.
 func RestoreArchive(source, destination string) error {
 	if strings.HasSuffix(destination, ".gqlite") {
-		if err := storage.RestoreNativeArchive(source, destination); err != nil {
+		restore := storage.RestoreNativeArchive
+		if storage.IsSingleFile(source) {
+			restore = storage.RestoreSingleFile
+		}
+		if err := restore(source, destination); err != nil {
 			return err
 		}
 		restored, err := OpenSingleFile(destination)

@@ -211,7 +211,9 @@ The address can also be a path, or begin with `file:`, `gs:` or `azb:`.
 `https:` and `ftp:` need another value of
 `dbms.databases.seed_from_uri_providers`. **Whoever may create databases can read
 archives with the credentials of the servers.** The archives are
-those of GrafQLite. It cannot read the backups of Neo4j.
+those of GrafQLite. It cannot read the backups of Neo4j. A `.gqlite` file that no
+program has open can take the place of an archive, such as one that `gql import`
+has made.
 
 ## Replicas in another cluster
 
