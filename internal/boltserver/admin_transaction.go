@@ -75,14 +75,23 @@ func administrationCommand(query string) (string, bool) {
 	return text, systemCommand(text) || adminQueryRE.MatchString(text)
 }
 
-// forSystem tells whether a query is a command for the catalogs.
+// forSystem tells whether a query is a command for the catalogs, or the call of
+// a procedure about servers.
 func forSystem(query string) bool {
 	text, err := cypher.StripComments(query)
 	if err != nil {
 		return false
 	}
 	prefix, text, _ := cypher.SplitPrefix(text)
-	return !prefix.Explain && systemCommand(strings.TrimSpace(cypher.CanonicalShowCommand(text, "")))
+	if prefix.Explain {
+		return false
+	}
+	text = strings.TrimSpace(cypher.CanonicalShowCommand(text, ""))
+	if len(text) > 4 && strings.EqualFold(text[:4], "CALL") && strings.Contains(strings.ToLower(text), "dbms.") {
+		parsed, err := cypher.Parse(query)
+		return err == nil && isStandaloneServerManagementCall(parsed)
+	}
+	return systemCommand(text)
 }
 
 // commandForCatalogs tells whether a query can run although the database of its

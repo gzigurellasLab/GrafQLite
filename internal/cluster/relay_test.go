@@ -154,6 +154,24 @@ func TestServersPassCommandsForAliases(t *testing.T) {
 	}
 }
 
+// So do the procedures that change the catalogs, if they stand alone.
+func TestServersPassProceduresForTheCatalogs(t *testing.T) {
+	serverSideRouting(t)
+	s := newTestClusterWithClients(t, 3)
+	s.leaderOf(3)
+	id := s.command(`SHOW SERVERS YIELD name RETURN name LIMIT 1`)[0]
+	for i, name := range []string{"one", "two", "three"} { // each on its own server
+		s.command(`CREATE DATABASE ` + name + ` TOPOLOGY 1 PRIMARY WAIT`)
+		session := s.routed(i, "", "", name)
+		for _, change := range []struct{ procedure, state string }{{"cordonServer", "Cordoned"}, {"uncordonServer", "Enabled"}} {
+			values(t, session, `CALL dbms.cluster.`+change.procedure+`($id)`, map[string]any{"id": id})
+			if got := values(t, session, `SHOW SERVERS YIELD name, state WHERE name = '`+id+`' RETURN state`, nil); !slices.Equal(got, []any{change.state}) {
+				t.Errorf("%s: %v after %s", name, got, change.procedure)
+			}
+		}
+	}
+}
+
 // A passed transaction has the privileges of the client, and ends with it.
 func TestPassedTransactionsBelongToTheClient(t *testing.T) {
 	serverSideRouting(t)
