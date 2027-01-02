@@ -33,7 +33,7 @@ func (s *Server) executeServerProcedure(requester *connState, query string, para
 // procedures change the catalogs, and need the system database.
 func (s *Server) callProcedureAboutThisServer(user, name string, arguments []any) ([][]any, error) {
 	switch name {
-	case "dbms.cluster.statusCheck":
+	case "dbms.cluster.statusCheck", "dbms.cluster.secondaryReplicationDisable", "dbms.cluster.readReplicaToggle":
 		return s.callServerProcedure(user, name, arguments)
 	}
 	return nil, fmt.Errorf("%s must be called against the system database of a catalog server", name)
@@ -89,6 +89,9 @@ func (s *Server) callServerProcedure(user, name string, arguments []any) ([][]an
 	case "dbms.showTopologyGraphConfig":
 		allocator, primaries, secondaries, defaultDatabase, autoEnable, replicas := s.manager.TopologyGraphConfig()
 		return [][]any{{allocator, int64(primaries), int64(secondaries), defaultDatabase, autoEnable, int64(replicas)}}, nil
+	case "dbms.cluster.secondaryReplicationDisable", "dbms.cluster.readReplicaToggle":
+		state, err := s.manager.PauseReplication(text(0), flag(1))
+		return [][]any{{state}}, err
 	case "dbms.cluster.statusCheck":
 		var names []string
 		for _, value := range arguments[0].([]any) {

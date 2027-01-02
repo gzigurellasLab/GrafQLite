@@ -31,6 +31,8 @@ type ClusterView interface {
 	// and tells whether this server has seen it in time. It returns what the
 	// servers that answer say, by their IDs.
 	Confirm(id string, timeout time.Duration) (confirmed bool, members map[string]MemberStatus)
+	// PauseCopy stops and continues the changes of a secondary on this server.
+	PauseCopy(id string, pause bool) error
 	// ReadSeed reads an archive in the seeds directory of a server, or the
 	// newest one of a database if the file has no name.
 	ReadSeed(ctx context.Context, server, file, database string) (io.ReadCloser, error)

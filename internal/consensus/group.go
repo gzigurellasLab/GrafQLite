@@ -108,6 +108,7 @@ type Group struct {
 	peers    map[uint64]chan *raftpb.Message
 	captured *raftpb.Snapshot // is ready to be sent
 	capture  bool             // the applier is asked for a snapshot
+	paused   bool             // see Pause
 
 	// Only run uses lead and settled. The leader is known to others when it has
 	// confirmed something itself, as it then knows all that came before.
@@ -235,7 +236,33 @@ func (g *Group) Members() map[uint64]Role {
 
 // Receive takes a message of another member.
 func (g *Group) Receive(message *raftpb.Message) {
-	_ = g.do(g.ctx, func() { _ = g.node.Step(message) })
+	_ = g.do(g.ctx, func() {
+		if !g.paused {
+			_ = g.node.Step(message)
+		}
+	})
+}
+
+// Pause lets a secondary stay as it is until it goes on. It returns when the
+// state machine has the last change before the pause. What the secondary misses
+// does not need memory here: the leader sends it afterwards. Without the
+// messages of a primary, the group could lose its majority.
+func (g *Group) Pause(ctx context.Context, pause bool) error {
+	still := make(chan struct{})
+	if err := g.do(ctx, func() {
+		g.paused = pause
+		g.applier.add(task{reached: still})
+	}); err != nil {
+		return err
+	}
+	select {
+	case <-still:
+		return nil
+	case <-g.ctx.Done():
+		return g.Err()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // do runs an action in the goroutine of run. It does not wait for its end.
@@ -662,6 +689,7 @@ type task struct {
 	members *raftpb.ConfState // after the entry, if it changes them
 	restore *raftpb.Snapshot
 	capture bool
+	reached chan struct{} // to close when it is the turn of the task
 }
 
 func (a *applier) add(tasks ...task) {
@@ -699,6 +727,8 @@ func (g *Group) apply() {
 			}
 			var err error
 			switch {
+			case next.reached != nil:
+				close(next.reached)
 			case next.capture:
 				a.wanted = true
 			case next.restore != nil:
