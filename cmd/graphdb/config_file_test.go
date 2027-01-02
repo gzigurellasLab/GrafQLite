@@ -18,7 +18,7 @@ server.directories.import=import
 
 server.bolt.enabled=true
 server.https.enabled=false
-db.tx_log.rotation.retention_policy=2 days 2G
+db.tx_log.rotation.retention_policy=3 days 1G
 server.jvm.additional=-XX:+UseG1GC
 server.jvm.additional=-XX:+AlwaysPreTouch
 server.memory.pagecache.size=512M
@@ -33,12 +33,12 @@ db.transaction.concurrent.maximum=7
 	server := newTestProcesses(t, 1)[0]
 	server.args = []string{"serve-root", server.root, "--port", server.ports[0], "--user", "neo4j", "--password", "secret-of-all", "--config", file, "--expand-commands", "--setting", "db.transaction.concurrent.maximum=8"}
 	server.start()
-	for name, want := range map[string]string{"db.transaction.timeout": "33s", "db.transaction.concurrent.maximum": "8"} {
+	for name, want := range map[string]string{"db.transaction.timeout": "33s", "db.transaction.concurrent.maximum": "8", "db.tx_log.rotation.retention_policy": "3 days 1G"} {
 		if got := server.run("bolt", "system", `SHOW SETTING '`+name+`' YIELD value`); !reflect.DeepEqual(got, []any{want}) {
 			t.Errorf("%s is %v, want %s", name, got, want)
 		}
 	}
-	if output := server.output.String(); !strings.Contains(output, "GrafQLite has no use for these settings and ignores them: db.tx_log.rotation.retention_policy, server.jvm.additional, server.memory.pagecache.size\n") {
+	if output := server.output.String(); !strings.Contains(output, "GrafQLite has no use for these settings and ignores them: server.jvm.additional, server.memory.pagecache.size\n") {
 		t.Errorf("the output is %s", output)
 	}
 }

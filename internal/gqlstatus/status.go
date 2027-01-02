@@ -313,6 +313,7 @@ var conditions = map[string]condition{
 	"52N36": {procedure, "invalid procedure argument with API documentation hint", "Invalid argument `%[1]s` for `%[2]s` on procedure %[3]s(). The expected format of `%[2]s` is outlined in the %[4]s API documentation."},
 	"53N33": {function, "function invocation failed", "Failed to invoke function %s caused by: %s"},
 	"52N37": {procedure, "procedure execution error", "Execution of the procedure %s() failed."},
+	"52N38": {procedure, "cdc start position not found", "Cannot find a start position in the logs."},
 	"52U00": {procedure, "custom procedure execution error cause", "Execution of the procedure %s() failed due to %s."},
 }
 
@@ -342,7 +343,7 @@ func (s *Status) Description() string {
 // Classification is empty for errors of code that the server does not know.
 func (s *Status) Classification() string {
 	switch s.Code {
-	case "50N10", "50N11", "51N68":
+	case "50N10", "50N11", "51N68", "52N38":
 		return "DATABASE_ERROR"
 	case "51N33", "51N34", "52N30":
 		return "TRANSIENT_ERROR"

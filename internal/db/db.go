@@ -192,6 +192,9 @@ func openWithBackend(ds storeBackend, store schemaStore) (*DB, error) {
 		catalog: catalog, schemaStore: store, started: time.Now(),
 		writeLocks: newWriteLocks(), explainedPlans: make(map[string]struct{}),
 	}
+	if file, ok := ds.(*storage.SingleFileStore); ok {
+		file.RemoveChanges(database.obsoleteChanges)
+	}
 	database.info.Store(&info)
 	database.setSchema(schema.schemaState)
 	database.readOnly.Store(schema.readOnly)

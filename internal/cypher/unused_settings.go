@@ -63,8 +63,6 @@ db.transaction.sampling.percentage
 db.transaction.tracing.level
 db.tx_log.buffer.size
 db.tx_log.preallocate
-db.tx_log.rotation.retention_policy
-db.tx_log.rotation.size
 dbms.admin_report.query_log_obfuscation_enabled
 dbms.bolt.local_connector.object_transport_enabled
 dbms.cluster.network.client_inactivity_timeout

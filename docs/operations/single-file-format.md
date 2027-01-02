@@ -55,7 +55,9 @@ in-memory graph. When change capture is enabled, its payload is included in the
 same commit frame and becomes visible only with the graph commit. Checkpoints
 atomically replace the file with the header, one complete graph snapshot, the
 change-capture snapshot when retained events exist, and the latest value of
-each metadata key in lexical key order.
+each metadata key in lexical key order. They leave out the change batches that
+the setting `db.tx_log.rotation.retention_policy` no longer keeps, and the
+metadata `cdc/removed` is the LSN of the last one they left out.
 
 In a file of a cluster, the metadata `cluster/version` is the number of the last
 command that changed the file, and `cluster/applied` the number up to which its

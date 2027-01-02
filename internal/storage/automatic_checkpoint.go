@@ -1,12 +1,14 @@
 package storage
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -62,10 +64,18 @@ func (s *SingleFileStore) Checkpoint() error {
 	defer s.checkpointing.Unlock()
 	begin := time.Now()
 	s.mu.Lock()
-	f, end, content, flags := s.f, s.end, s.copyOfContent(), s.flags()
+	f, end, content, flags, obsoleteChanges := s.f, s.end, s.copyOfContent(), s.flags(), s.obsoleteChanges
 	s.mu.Unlock()
 	if f == nil {
 		return errClosedFile
+	}
+	var removed []byte // the LSN of the last removed batch
+	if obsoleteChanges != nil && len(content.changeBatches) > 0 {
+		if count := obsoleteChanges(content.changeBatches); count > 0 {
+			removed = binary.BigEndian.AppendUint64(nil, content.changeBatches[count-1].LSN)
+			content.changeBatches = content.changeBatches[count:]
+			content.metadata[removedChangesMetadata] = removed
+		}
 	}
 	next, err := s.stage(content.encode(flags))
 	if err != nil {
@@ -92,6 +102,11 @@ func (s *SingleFileStore) Checkpoint() error {
 	}
 	if err := s.replaceLocked(next); err != nil {
 		return err
+	}
+	if removed != nil {
+		last := binary.BigEndian.Uint64(removed)
+		s.metadata[removedChangesMetadata] = removed
+		s.changeBatches = slices.DeleteFunc(slices.Clone(s.changeBatches), func(batch ChangeBatch) bool { return batch.LSN <= last })
 	}
 	s.checkpoints.add(time.Since(begin))
 	return nil
