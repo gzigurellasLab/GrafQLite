@@ -76,3 +76,26 @@ func TestWrongSettingsAtStartup(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyListedSettingsChangeWhileTheServerRuns(t *testing.T) {
+	const timeout, threshold = "db.transaction.timeout", "db.logs.query.threshold"
+	defer setSetting(timeout, "")
+	defer setSetting(threshold, "")
+	for list, want := range map[string][2]bool{
+		"*": {true, true}, "": {false, false}, "[]": {false, false}, "db.transaction.*": {true, false}, "db.transaction": {false, false},
+		"db.*.threshold, other": {false, true}, "DB.Transaction.Timeout,db.logs*": {true, true}, "*timeout*": {true, false},
+	} {
+		if err := startWith(t, "server.dynamic.setting.allowlist="+list); err != nil {
+			t.Fatal(err)
+		}
+		for i, name := range []string{timeout, threshold} {
+			err := setSetting(name, "7s")
+			if (err == nil) != want[i] {
+				t.Errorf("with the list %q, a change of %s gives %v", list, name, err)
+			}
+		}
+	}
+	if err := setSetting("server.dynamic.setting.allowlist", "*"); err == nil {
+		t.Error("the list itself can change")
+	}
+}

@@ -263,6 +263,7 @@ gql serve ./people.gqlite --setting db.transaction.timeout=30s \
 | `db.tx_log.rotation.size` | `256MiB` | the space that one of the `files` of this policy stands for |
 | `dbms.max_databases` | `100` | how many databases `serve-root` can have, with `system` and the stopped ones |
 | `server.cypher.debugger.enabled` | `false` | whether the procedures `debug.*` exist. `debug.trace` returns the rows between the operators of a read query, and a debug session pauses queries of other connections; `CALL debug.help()` explains it |
+| `server.dynamic.setting.allowlist` | `*` | which settings `dbms.setConfigValue` can change while the server runs, such as `db.logs.*,db.transaction.timeout`. An empty list allows none |
 | `server.databases.read_only` | | names of read-only databases, separated by commas |
 | `server.databases.default_to_read_only` | `false` | whether all databases are read-only, except those in `server.databases.writable` |
 | `server.databases.writable` | | names of databases that `default_to_read_only` leaves out |
