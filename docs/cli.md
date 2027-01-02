@@ -15,6 +15,7 @@ complete usage text.
 | `gql backup PATH DEST` | Create a validated native copy or `.gqlb` archive |
 | `gql restore SOURCE DEST` | Restore a native file or `.gqlb` archive |
 | `gql convert SOURCE DEST` | Copy between directory-backed and `.gqlite` formats |
+| `gql inspect-backup PATH` | Show [what archives contain](#backup-and-restore) |
 | `gql aggregate-backup --from-path PATH` | Make [one archive](#backup-and-restore) of a chain of them |
 | `gql copy SOURCE COPY` | Copy [a part of a database](#copying-a-part-of-a-database), or make its file smaller |
 | `gql import full PATH` | Make a `.gqlite` database from [CSV files](#importing-csv-files) |
@@ -423,6 +424,24 @@ To restore a differential archive, leave those that it continues in the same
 directory. `gql restore` finds them, and applies the changes to the last full
 one. It needs less time if the full archive is not old.
 
+`gql inspect-backup` shows the archives in a directory, or a single one, with the
+same columns as `neo4j-admin backup inspect`: among others the time, whether it
+is full, and its first and last transaction. `gql backup --inspect-path PATH` does
+the same.
+
+```sh
+gql inspect-backup /backups
+gql inspect-backup /backups --latest-chain --database films
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--database NAME` | only the archives of this database |
+| `--latest-backup` | only the last archive of each database |
+| `--latest-chain` | the last archive, and those that a restore of it needs |
+| `--empty` | also the archives without changes |
+| `--format FORMAT` | `TABULAR`, which is the default, or `JSON` |
+
 `gql aggregate-backup` makes one full archive of such a chain, so that a restore
 later needs less time. Then it removes the archives of the chain, and the next
 differential one continues the new archive:
@@ -437,9 +456,10 @@ gql aggregate-backup --from-path /backups/films-2027-01-31T10-20-30.backup
 | `--from-path PATH` | a directory of archives, or the last archive of a chain |
 | `--keep-old-backup` | do not remove the archives of the chain |
 
-For differential archives, a server keeps the transactions of a database from its first backup on,
-in a directory beside the file of the database. In a cluster all servers do so
-from the start, and the archives can come from different ones. The setting
+For differential archives, a server keeps the transactions of a database from
+its first backup on, in a directory beside the file of the database. In a cluster
+all servers do so from the start, and the archives can come from different ones.
+The setting
 `db.tx_log.rotation.retention_policy` says for how long: by default two days, and
 at most 2 GB. If the last archive is older, the next one is a full one.
 

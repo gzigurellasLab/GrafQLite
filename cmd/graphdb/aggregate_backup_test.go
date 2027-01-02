@@ -81,7 +81,7 @@ func TestAggregateBackup(t *testing.T) {
 	if _, err := os.Stat(second[0]); err == nil {
 		t.Error("the old archive is there")
 	}
-	files, err := storage.BackupsIn(folder)
+	files, _, err := storage.BackupsIn(folder)
 	if err != nil {
 		t.Fatal(err)
 	}

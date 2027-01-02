@@ -9,6 +9,7 @@
 //	gql backup <source.db|source.gqlite> <dest.db|dest.gqlite|dest.gqlb> create a checkpointed backup copy
 //	gql restore <backup.gqlb|backup.gqlite> <file.db|file.gqlite> restore and validate a backup
 //	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite> convert storage format
+//	gql inspect-backup <archive|directory> show what archives contain
 //	gql aggregate-backup --from-path <archive|directory> [<database>] make one archive of a chain
 //	gql copy <source> <copy.gqlite|copy.gqlb> copy a part of a database
 //	gql import full <file.gqlite> --nodes=... make a database from CSV files
@@ -114,6 +115,7 @@ var commands = map[string]func(args []string){
 	"backup":               cmdBackup,
 	"restore":              cmdRestore,
 	"aggregate-backup":     cmdAggregateBackup,
+	"inspect-backup":       cmdInspectBackup,
 	"convert":              cmdConvert,
 	"copy":                 cmdCopy,
 	"import":               cmdImport,
@@ -153,6 +155,7 @@ const usageText = `usage:
 	gql backup --from <bolt://server:port>[,<bolt://server:port>...] --to-path <directory> [--user USER --password PASS] [--type FULL|DIFF|AUTO] [--compress | --compress=false] [--prefer-diff-as-parent] [--skip-empty-diffs] [--skip-backup-chain-validation] [<database>...]
 	gql restore <backup.gqlb|backup.gqlite> <file.db|file.gqlite>
 	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite>
+	gql inspect-backup <archive|directory> [--database NAME] [--latest-backup | --latest-chain] [--empty] [--format TABULAR|JSON]
 	gql aggregate-backup --from-path <archive|directory> [--keep-old-backup] [<database>]
 	gql copy <source> <copy.gqlite|copy.gqlb> [--copy-schema] [--to-path-schema DIR] [--compact-node-store]
 	         [--copy-only-nodes-with-labels LABEL[,LABEL]... | --ignore-nodes-with-labels LABEL[,LABEL]...]
@@ -312,6 +315,12 @@ func cmdCheck(args []string) {
 }
 
 func cmdBackup(args []string) {
+	if len(args) > 0 { // the older way to inspect them
+		if path, found := strings.CutPrefix(args[0], "--inspect-path"); found {
+			cmdInspectBackup(append(slices.DeleteFunc([]string{strings.TrimPrefix(path, "=")}, func(text string) bool { return text == "" }), args[1:]...))
+			return
+		}
+	}
 	if slices.ContainsFunc(args, func(text string) bool { return text == "--from" || strings.HasPrefix(text, "--from=") }) {
 		backup, err := parseServerBackup(args)
 		if err == nil {

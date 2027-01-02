@@ -57,7 +57,7 @@ func aggregateBackups(from string, databases []string, keep bool) error {
 		}
 		folder, last = filepath.Dir(from), []storage.BackupFile{{Path: from, BackupInformation: information}}
 	}
-	files, err := storage.BackupsIn(folder)
+	files, _, err := storage.BackupsIn(folder)
 	if err != nil {
 		return err
 	}
