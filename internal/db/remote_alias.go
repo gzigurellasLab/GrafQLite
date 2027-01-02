@@ -21,9 +21,10 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
-	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
-	"github.com/neo4j/neo4j-go-driver/v5/neo4j/dbtype"
-	neo4jlog "github.com/neo4j/neo4j-go-driver/v5/neo4j/log"
+	neo4j "github.com/neo4j/neo4j-go-driver/v6/neo4j"
+	"github.com/neo4j/neo4j-go-driver/v6/neo4j/config"
+	"github.com/neo4j/neo4j-go-driver/v6/neo4j/dbtype"
+	neo4jlog "github.com/neo4j/neo4j-go-driver/v6/neo4j/log"
 )
 
 const (
@@ -304,8 +305,8 @@ func validateRemoteDriver(uri string, driver map[string]any) (map[string]any, er
 	return validated, nil
 }
 
-func remoteDriverConfig(driver map[string]any) func(*neo4j.Config) {
-	return func(config *neo4j.Config) {
+func remoteDriverConfig(driver map[string]any) func(*config.Config) {
+	return func(config *config.Config) {
 		useSettings(config)
 		for key, raw := range driver {
 			switch key {
@@ -322,13 +323,13 @@ func remoteDriverConfig(driver map[string]any) func(*neo4j.Config) {
 			case "logging_level":
 				switch raw.(string) {
 				case "DEBUG":
-					config.Log = neo4j.ConsoleLogger(neo4jlog.DEBUG)
+					config.Log = neo4jlog.ToConsole(neo4jlog.DEBUG)
 				case "INFO":
-					config.Log = neo4j.ConsoleLogger(neo4jlog.INFO)
+					config.Log = neo4jlog.ToConsole(neo4jlog.INFO)
 				case "WARN":
-					config.Log = neo4j.ConsoleLogger(neo4jlog.WARNING)
+					config.Log = neo4jlog.ToConsole(neo4jlog.WARNING)
 				case "ERROR":
-					config.Log = neo4j.ConsoleLogger(neo4jlog.ERROR)
+					config.Log = neo4jlog.ToConsole(neo4jlog.ERROR)
 				}
 			}
 		}
@@ -645,7 +646,7 @@ func runRemoteDatabaseAdminCommand(alias remoteAlias, command string, bearerToke
 	}
 	auth := remoteAliasAuth(alias, token)
 	defer clear(alias.Password)
-	driver, err := neo4j.NewDriverWithContext(alias.URI, auth, remoteDriverConfig(alias.Driver))
+	driver, err := neo4j.NewDriver(alias.URI, auth, remoteDriverConfig(alias.Driver))
 	if err != nil {
 		return err
 	}
@@ -851,7 +852,7 @@ func verifyManagedServerConnectivity(server ManagedServer, timeout time.Duration
 	defer clear(alias.Password)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	driver, err := neo4j.NewDriverWithContext(alias.URI, remoteAliasAuth(alias, ""), func(config *neo4j.Config) {
+	driver, err := neo4j.NewDriver(alias.URI, remoteAliasAuth(alias, ""), func(config *config.Config) {
 		remoteDriverConfig(alias.Driver)(config)
 		config.SocketConnectTimeout = timeout
 	})
@@ -879,7 +880,7 @@ func managedServerAgent(server ManagedServer, timeout time.Duration) (string, er
 	defer clear(alias.Password)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	driver, err := neo4j.NewDriverWithContext(alias.URI, remoteAliasAuth(alias, ""), func(config *neo4j.Config) {
+	driver, err := neo4j.NewDriver(alias.URI, remoteAliasAuth(alias, ""), func(config *config.Config) {
 		remoteDriverConfig(alias.Driver)(config)
 		config.SocketConnectTimeout = timeout
 	})
@@ -912,7 +913,7 @@ type remoteAliasTransaction struct {
 	ctx             context.Context
 	cancel          context.CancelFunc
 	release         func() // gives the driver back
-	session         neo4j.SessionWithContext
+	session         neo4j.Session
 	tx              neo4j.ExplicitTransaction
 	activeCancel    context.CancelFunc
 	closed          bool
@@ -989,7 +990,7 @@ func remoteParams(params cypher.Params) map[string]any {
 
 // collectRemoteResult reads the result of a query. It adds the changes that the
 // query made to those of the whole query, which the params have.
-func collectRemoteResult(ctx context.Context, server string, result neo4j.ResultWithContext, params cypher.Params) (*cypher.Result, error) {
+func collectRemoteResult(ctx context.Context, server string, result neo4j.Result, params cypher.Params) (*cypher.Result, error) {
 	keys, err := result.Keys()
 	if err != nil {
 		return nil, err
@@ -1099,12 +1100,9 @@ func normalizeRemoteParam(value any) any {
 		}
 		return coordinates
 	case graph.Vector:
-		coordinates := value.Coordinates()
-		out := make([]any, len(coordinates))
-		for index, coordinate := range coordinates {
-			out[index] = normalizeRemoteParam(coordinate)
-		}
-		return out
+		return remoteVector(value)
+	case cypher.UUIDValue:
+		return dbtype.UUID(value)
 	case []any:
 		out := make([]any, len(value))
 		for i, item := range value {
@@ -1120,6 +1118,53 @@ func normalizeRemoteParam(value any) any {
 	default:
 		return value
 	}
+}
+
+// remoteVector converts a vector for the driver.
+func remoteVector(vector graph.Vector) any {
+	coordinates := vector.Coordinates()
+	switch vector.CoordinateType() {
+	case "INTEGER8":
+		return remoteCoordinates[int8](coordinates)
+	case "INTEGER16":
+		return remoteCoordinates[int16](coordinates)
+	case "INTEGER32":
+		return remoteCoordinates[int32](coordinates)
+	case "INTEGER64":
+		return remoteCoordinates[int64](coordinates)
+	case "FLOAT32":
+		return remoteCoordinates[float32](coordinates)
+	}
+	return remoteCoordinates[float64](coordinates)
+}
+
+func remoteCoordinates[T dbtype.VectorElement](coordinates []any) dbtype.Vector[T] {
+	numbers := make([]T, len(coordinates))
+	for i, coordinate := range coordinates {
+		switch coordinate := coordinate.(type) {
+		case int64:
+			numbers[i] = T(coordinate)
+		case float32:
+			numbers[i] = T(coordinate)
+		case float64:
+			numbers[i] = T(coordinate)
+		}
+	}
+	return dbtype.Vector[T]{Elems: numbers}
+}
+
+// vectorOf converts a vector of the driver.
+func vectorOf[T dbtype.VectorElement](coordinateType string, numbers []T) graph.Vector {
+	coordinates := make([]any, len(numbers))
+	for i, number := range numbers {
+		switch number := any(number).(type) {
+		case float32, float64:
+			coordinates[i] = number
+		default:
+			coordinates[i] = int64(numbers[i])
+		}
+	}
+	return graph.NewVector(coordinateType, coordinates)
 }
 
 func recordRemoteChanges(params cypher.Params, counters neo4j.Counters) {
@@ -1191,6 +1236,20 @@ func normalizeRemoteValue(value any, elements remoteElements) any {
 		return cypher.NewPointValueWithSRID(value.X, value.Y, int64(value.SpatialRefId))
 	case dbtype.Point3D:
 		return cypher.NewPoint3DValue(value.X, value.Y, value.Z, int64(value.SpatialRefId))
+	case dbtype.UUID:
+		return cypher.UUIDValue(value)
+	case dbtype.Vector[int8]:
+		return vectorOf("INTEGER8", value.Elems)
+	case dbtype.Vector[int16]:
+		return vectorOf("INTEGER16", value.Elems)
+	case dbtype.Vector[int32]:
+		return vectorOf("INTEGER32", value.Elems)
+	case dbtype.Vector[int64]:
+		return vectorOf("INTEGER64", value.Elems)
+	case dbtype.Vector[float32]:
+		return vectorOf("FLOAT32", value.Elems)
+	case dbtype.Vector[float64]:
+		return vectorOf("FLOAT64", value.Elems)
 	default:
 		return value
 	}

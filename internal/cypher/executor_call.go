@@ -14,8 +14,8 @@ import (
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
-	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
-	neo4jdb "github.com/neo4j/neo4j-go-driver/v5/neo4j/db"
+	neo4j "github.com/neo4j/neo4j-go-driver/v6/neo4j"
+	neo4jdb "github.com/neo4j/neo4j-go-driver/v6/neo4j/db"
 )
 
 func execCall(g *graph.Graph, p Params, rows []row, c CallClause) ([]row, error) {

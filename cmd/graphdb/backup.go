@@ -14,7 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
+	"github.com/neo4j/neo4j-go-driver/v6/neo4j"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
@@ -96,9 +96,9 @@ func (b *serverBackup) run(ctx context.Context) error {
 		token = neo4j.BasicAuth(b.user, b.password, "")
 	}
 	var problems []error
-	var servers []neo4j.DriverWithContext
+	var servers []neo4j.Driver
 	for _, address := range b.from {
-		driver, err := neo4j.NewDriverWithContext(address, token)
+		driver, err := neo4j.NewDriver(address, token)
 		if err != nil {
 			return err
 		}
@@ -131,7 +131,7 @@ func (b *serverBackup) run(ctx context.Context) error {
 }
 
 // findDatabases replaces the patterns by names of databases that a server has.
-func (b *serverBackup) findDatabases(ctx context.Context, servers []neo4j.DriverWithContext) ([]string, error) {
+func (b *serverBackup) findDatabases(ctx context.Context, servers []neo4j.Driver) ([]string, error) {
 	var names []string
 	var known []string
 	for _, wanted := range b.databases {
@@ -172,7 +172,7 @@ func (b *serverBackup) findDatabases(ctx context.Context, servers []neo4j.Driver
 
 // write writes one archive. It has its name only once it is complete and
 // checked. The result is empty if there is nothing to write.
-func (b *serverBackup) write(ctx context.Context, servers []neo4j.DriverWithContext, name string) (archive string, err error) {
+func (b *serverBackup) write(ctx context.Context, servers []neo4j.Driver, name string) (archive string, err error) {
 	parent, err := b.findParent(ctx, name)
 	if err != nil {
 		return "", err
@@ -261,7 +261,7 @@ func (b *serverBackup) findParent(ctx context.Context, name string) (*storage.Ba
 }
 
 // receive asks one server after another.
-func (b *serverBackup) receive(ctx context.Context, servers []neo4j.DriverWithContext, name string, parent *storage.BackupFile, file string) error {
+func (b *serverBackup) receive(ctx context.Context, servers []neo4j.Driver, name string, parent *storage.BackupFile, file string) error {
 	parameters := map[string]any{"after": "", "compress": b.compress}
 	if parent != nil {
 		after, err := json.Marshal(parent.BackupInformation)
@@ -283,7 +283,7 @@ func (b *serverBackup) receive(ctx context.Context, servers []neo4j.DriverWithCo
 	return errors.Join(problems...)
 }
 
-func receive(ctx context.Context, driver neo4j.DriverWithContext, name string, parameters map[string]any, file string) (err error) {
+func receive(ctx context.Context, driver neo4j.Driver, name string, parameters map[string]any, file string) (err error) {
 	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: name, AccessMode: neo4j.AccessModeRead, FetchSize: 8})
 	defer session.Close(ctx) //nolint:errcheck
 	result, err := session.Run(ctx, `CALL grafqlite.backup($after, $compress) YIELD data`, parameters)

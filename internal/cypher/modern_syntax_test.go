@@ -27,7 +27,8 @@ import (
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
-	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
+	neo4j "github.com/neo4j/neo4j-go-driver/v6/neo4j"
+	"github.com/neo4j/neo4j-go-driver/v6/neo4j/config"
 )
 
 func TestModernQueryPrefixesAndClauses(t *testing.T) {
@@ -4248,7 +4249,7 @@ func TestRetryableSubqueryErrorWithDriverPoolTimeout(t *testing.T) {
 	if database == "" {
 		database = "neo4j"
 	}
-	driver, err := neo4j.NewDriverWithContext(uri, neo4j.BasicAuth(username, os.Getenv("GQLITE_NEO4J_POOL_TIMEOUT_PASSWORD"), ""), func(config *neo4j.Config) {
+	driver, err := neo4j.NewDriver(uri, neo4j.BasicAuth(username, os.Getenv("GQLITE_NEO4J_POOL_TIMEOUT_PASSWORD"), ""), func(config *config.Config) {
 		config.MaxConnectionPoolSize = 1
 		config.ConnectionAcquisitionTimeout = 100 * time.Millisecond
 	})

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
-	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
+	neo4j "github.com/neo4j/neo4j-go-driver/v6/neo4j"
 )
 
 type cancellationProbe struct {
