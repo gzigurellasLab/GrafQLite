@@ -139,14 +139,9 @@ func importOptions(mode string, args []string) (path string, options bulkimport.
 	if args, err = withArgumentFiles(args); err != nil {
 		return "", options, err
 	}
-	var paths []string
-	for len(args) > 0 {
-		if err := flags.Parse(args); err != nil {
-			return "", options, err
-		}
-		if args = flags.Args(); len(args) > 0 {
-			paths, args = append(paths, args[0]), args[1:]
-		}
+	paths, err := parseMixed(flags, args)
+	if err != nil {
+		return "", options, err
 	}
 	if len(paths) != 1 {
 		return "", options, fmt.Errorf("gql import %s needs one file for the database, not %d", mode, len(paths))

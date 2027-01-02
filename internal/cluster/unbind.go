@@ -119,6 +119,15 @@ func UnbindServer(root string) (directory string, err error) {
 	return directory, errors.Join(os.RemoveAll(filepath.Join(root, "cluster", "log")), db.RemoveClusterCatalogs(root))
 }
 
+// Bound tells whether the server of a directory belongs to a cluster.
+func Bound(root string) (bool, error) {
+	if _, err := os.Stat(stateFile(root)); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	current, err := readState(root)
+	return err == nil && current.Cluster != "", err
+}
+
 func existingState(root string) (*state, error) {
 	if _, err := os.Stat(stateFile(root)); errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("%s is not the directory of a server of a cluster", root)
