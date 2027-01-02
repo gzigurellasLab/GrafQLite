@@ -118,6 +118,9 @@ type persistedAuth struct {
 	ImmutableRoles map[string]bool        `json:"immutableRoles,omitempty"`
 	ChangedRoles   map[string]bool        `json:"changedRoles,omitempty"`
 	AuthRules      map[string]AuthRule    `json:"authRules,omitempty"`
+	// NotUsedYet is only in a file of SetInitialPassword. A server that starts
+	// writes the file again without it.
+	NotUsedYet bool `json:"notUsedYet,omitempty"`
 }
 
 // AuthRule is a native local ABAC rule. Conditions are pure Cypher predicates;

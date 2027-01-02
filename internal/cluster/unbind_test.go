@@ -165,8 +165,14 @@ func TestUnbindAServer(t *testing.T) {
 	if err != nil || filepath.Dir(archive) != archives {
 		t.Fatalf("archive %s: %v", archive, err)
 	}
+	if bound, err := Bound(s.roots[i]); err != nil || !bound {
+		t.Errorf("bound %t, %v", bound, err)
+	}
 	directory, err := UnbindServer(s.roots[i])
 	must(t, err)
+	if bound, err := Bound(s.roots[i]); err != nil || bound {
+		t.Errorf("still bound %t, %v", bound, err)
+	}
 	database, err := db.OpenSingleFile(filepath.Join(directory, "films.gqlite"))
 	must(t, err)
 	result, err := database.Query(countNodes)

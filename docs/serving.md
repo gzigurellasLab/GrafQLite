@@ -146,6 +146,12 @@ damaged, the server does not start, as it would not know what to deny.
 Once there are users, clients have to log in, also if a later start has no `--user`.
 So the options are necessary only once, and a password need not be in the command line.
 If a start has them, they replace the stored password of that user.
+`gql set-initial-password` is another way to the first user, `neo4j`:
+
+```sh
+gql set-initial-password ./data < password.txt
+gql serve-root ./data --listen 0.0.0.0
+```
 
 | `dbms.security.auth_enabled` | |
 | --- | --- |

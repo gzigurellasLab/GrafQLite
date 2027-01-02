@@ -105,26 +105,27 @@ func main() {
 
 // commands has the commands of gql. docs/cli.md describes them.
 var commands = map[string]func(args []string){
-	"init":             cmdInit,
-	"query":            cmdQuery,
-	"stats":            cmdStats,
-	"check":            cmdCheck,
-	"backup":           cmdBackup,
-	"restore":          cmdRestore,
-	"convert":          cmdConvert,
-	"import":           cmdImport,
-	"mcp":              cmdMCP,
-	"memory-mcp":       cmdMemoryMCP,
-	"serve":            cmdServe,
-	"serve-root":       cmdServeRoot,
-	"unbind-system-db": cmdUnbindSystem,
-	"unbind-server":    cmdUnbindServer,
-	"help":             cmdHelp,
-	"-h":               cmdHelp,
-	"--help":           cmdHelp,
-	"version":          cmdVersion,
-	"-v":               cmdVersion,
-	"--version":        cmdVersion,
+	"init":                 cmdInit,
+	"query":                cmdQuery,
+	"stats":                cmdStats,
+	"check":                cmdCheck,
+	"backup":               cmdBackup,
+	"restore":              cmdRestore,
+	"convert":              cmdConvert,
+	"import":               cmdImport,
+	"mcp":                  cmdMCP,
+	"memory-mcp":           cmdMemoryMCP,
+	"serve":                cmdServe,
+	"serve-root":           cmdServeRoot,
+	"set-initial-password": cmdSetInitialPassword,
+	"unbind-system-db":     cmdUnbindSystem,
+	"unbind-server":        cmdUnbindServer,
+	"help":                 cmdHelp,
+	"-h":                   cmdHelp,
+	"--help":               cmdHelp,
+	"version":              cmdVersion,
+	"-v":                   cmdVersion,
+	"--version":            cmdVersion,
 }
 
 func cmdHelp([]string) { printUsage(os.Stdout) }
@@ -175,6 +176,7 @@ const usageText = `usage:
 	                         [--tls-cert FILE --tls-key FILE] [--import-dir DIR]
 	                         [--default-language 5|25] [--setting NAME=VALUE]...
 	                         [--config FILE] [--expand-commands]
+	gql set-initial-password <database|directory> [PASSWORD] [--require-password-change] [--additional-config FILE]
 	gql unbind-system-db <directory> [--archive-path FILE|DIRECTORY]
 	                         take the catalogs of a stopped server out of a lost cluster
 	gql unbind-server <directory> [--archive-path FILE|DIRECTORY]
