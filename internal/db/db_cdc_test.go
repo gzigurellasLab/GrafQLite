@@ -137,7 +137,7 @@ func TestCDCTranslateIDRebindsCursorToTargetFile(t *testing.T) {
 	if _, err := target.CDCTranslateID("malformed"); err == nil {
 		t.Fatal("malformed foreign cursor was translated")
 	}
-	futureCursor := encodeCDCCursor("source-id", "source-epoch", ^uint64(0))
+	futureCursor := changeCursor{"source-id", "source-epoch", ^uint64(0), wholeTransaction}.String()
 	if _, err := target.CDCTranslateID(futureCursor); err == nil {
 		t.Fatal("future foreign cursor was translated")
 	}
@@ -206,21 +206,18 @@ func TestSingleFileCDCDiffModeReopensAndInvalidatesDisabledCursor(t *testing.T) 
 }
 
 func TestCDCCursorAndSelectorValidation(t *testing.T) {
-	cursor := encodeCDCCursor("db-id", "epoch", 42)
-	if lsn, err := decodeCDCCursor(cursor, "db-id", "epoch"); err != nil || lsn != 42 {
-		t.Fatalf("decode cursor = %d, %v", lsn, err)
-	}
-	for _, tc := range []struct {
-		cursor, databaseID, epoch string
-	}{
-		{"not base64!", "db-id", "epoch"},
-		{encodeCDCCursor("other", "epoch", 42), "db-id", "epoch"},
-		{encodeCDCCursor("db-id", "old-epoch", 42), "db-id", "epoch"},
-		{base64.RawURLEncoding.EncodeToString([]byte("db-id:epoch:not-a-number")), "db-id", "epoch"},
-	} {
-		if _, err := decodeCDCCursor(tc.cursor, tc.databaseID, tc.epoch); err == nil {
-			t.Errorf("decode cursor %q unexpectedly succeeded", tc.cursor)
+	for _, cursor := range []changeCursor{{"db-id", "epoch", 42, wholeTransaction}, {"db-id", "epoch", 42, 3}} {
+		if got, err := parseChangeCursor(cursor.String()); err != nil || got != cursor {
+			t.Errorf("cursor %v became %v, %v", cursor, got, err)
 		}
+	}
+	for _, text := range []string{"db-id:epoch", ":epoch:42", "db-id:epoch:not-a-number", "db-id:epoch:42:-2", "db-id:epoch:42:x", "db-id:epoch:42:1:1"} {
+		if got, err := parseChangeCursor(base64.RawURLEncoding.EncodeToString([]byte(text))); err == nil {
+			t.Errorf("%s was read as %v", text, got)
+		}
+	}
+	if got, err := parseChangeCursor("not base64!"); err == nil {
+		t.Errorf("read as %v", got)
 	}
 
 	for name, selectors := range map[string][]any{
@@ -442,14 +439,14 @@ func TestCDCEarliestIDAndDisabledStore(t *testing.T) {
 	if _, err := database.CDCQuery("invalid", nil); err == nil {
 		t.Fatal("malformed CDC cursor accepted")
 	}
-	if _, err := database.CDCQuery(encodeCDCCursor("wrong-database", "epoch", 1), nil); err == nil {
+	if _, err := database.CDCQuery(changeCursor{"wrong-database", "epoch", 1, wholeTransaction}.String(), nil); err == nil {
 		t.Fatal("cursor belonging to another database accepted")
 	}
 	store, ok := database.ds.(*storage.SingleFileStore)
 	if !ok {
 		t.Fatal("single-file store unavailable")
 	}
-	if _, err := database.CDCQuery(encodeCDCCursor(database.Info().ID, store.ChangeCaptureEpoch(), ^uint64(0)), nil); err == nil {
+	if _, err := database.CDCQuery(database.cursorAfter(store, ^uint64(0)), nil); err == nil {
 		t.Fatal("future CDC cursor accepted")
 	}
 }
