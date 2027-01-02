@@ -157,7 +157,7 @@ func (o *serveOptions) apply() error {
 }
 
 // reload reads the files with certificates again.
-func (o serveOptions) reload() error {
+func (o *serveOptions) reload() error {
 	var errs []error
 	for _, reload := range o.reloads {
 		errs = append(errs, reload())
@@ -167,7 +167,7 @@ func (o serveOptions) reload() error {
 
 // openListener opens the Bolt listener, with TLS if the options have a
 // certificate, and the query log.
-func (o serveOptions) openListener(srv *boltserver.Server) (net.Listener, error) {
+func (o *serveOptions) openListener(srv *boltserver.Server) (net.Listener, error) {
 	if directory := cypher.LogDirectory(); directory != "" {
 		if err := srv.OpenLogs(directory); err != nil {
 			return nil, err

@@ -487,7 +487,7 @@ func cmdServeRoot(args []string) {
 		if err := serveRelays(srv, &options); err != nil {
 			fatal(err)
 		}
-		if err := serveStatus(srv); err != nil {
+		if err := serveStatus(srv, &options); err != nil {
 			fatal(err)
 		}
 		node.Start()

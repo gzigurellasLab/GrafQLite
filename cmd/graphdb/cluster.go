@@ -92,8 +92,14 @@ func clusterConfig(root string, options *serveOptions) (cluster.Config, error) {
 	if strings.EqualFold(text(cypher.RoutingSetting), "true") {
 		config.RoutingAddress = address(cypher.RoutingAdvertisedSetting, cypher.DefaultAdvertisedSetting, "7688")
 	}
+	if isTrue(cypher.HTTPSetting) {
+		config.HTTPAddress = address(cypher.HTTPAdvertisedSetting, cypher.DefaultAdvertisedSetting, "7474")
+	}
+	if isTrue(cypher.HTTPSSetting) {
+		config.HTTPSAddress = address(cypher.HTTPSAdvertisedSetting, cypher.DefaultAdvertisedSetting, "7473")
+	}
 	var err error
-	policy := clusterPolicyOfSettings()
+	policy := clusterPolicyOfSettings("cluster")
 	if policy != nil {
 		var reload func() error
 		if config.TLS, reload, err = policy.open(); err != nil {
@@ -152,13 +158,40 @@ func serveRelays(srv *boltserver.Server, options *serveOptions) error {
 
 // serveStatus answers HTTP requests about the cluster, unless the settings
 // forbid it.
-func serveStatus(srv *boltserver.Server) error {
-	if enabled, _ := cypher.SettingAtStartup(cypher.HTTPSetting); !strings.EqualFold(enabled, "true") {
+func serveStatus(srv *boltserver.Server, options *serveOptions) error {
+	if isTrue(cypher.HTTPSetting) {
+		if err := serveStatusAt(srv, cypher.HTTPSetting, cypher.HTTPListenSetting, "7474", nil); err != nil {
+			return err
+		}
+	}
+	if !isTrue(cypher.HTTPSSetting) {
 		return nil
 	}
-	listener, err := net.Listen("tcp", address(cypher.HTTPListenSetting, cypher.DefaultListenSetting, "7474"))
+	policy := clusterPolicyOfSettings("https")
+	if policy == nil {
+		return fmt.Errorf("%s needs %senabled=true", cypher.HTTPSSetting, cypher.PolicySettings("https"))
+	}
+	encryption, reload, err := policy.open()
 	if err != nil {
-		return fmt.Errorf("requests about the cluster (see the settings %s and %s): %w", cypher.HTTPSetting, cypher.HTTPListenSetting, err)
+		return fmt.Errorf("the policy for HTTPS: %w", err)
+	}
+	options.reloads = append(options.reloads, reload)
+	srv.SetTLSReloader(options.reload)
+	return serveStatusAt(srv, cypher.HTTPSSetting, cypher.HTTPSListenSetting, "7473", encryption)
+}
+
+func isTrue(setting string) bool {
+	value, _ := cypher.SettingAtStartup(setting)
+	return strings.EqualFold(value, "true")
+}
+
+func serveStatusAt(srv *boltserver.Server, enabled, listen, port string, encryption *tls.Config) error {
+	listener, err := net.Listen("tcp", address(listen, cypher.DefaultListenSetting, port))
+	if err != nil {
+		return fmt.Errorf("requests about the cluster (see the settings %s and %s): %w", enabled, listen, err)
+	}
+	if encryption != nil {
+		listener = tls.NewListener(listener, encryption)
 	}
 	status := &http.Server{Handler: srv.ClusterStatusHandler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {

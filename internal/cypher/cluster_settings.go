@@ -35,14 +35,15 @@ const (
 	InitialDeniedDatabasesSetting  = "initial.server.denied_databases"
 	HTTPSetting                    = "server.http.enabled"
 	HTTPListenSetting              = "server.http.listen_address"
+	HTTPAdvertisedSetting          = "server.http.advertised_address"
+	HTTPSSetting                   = "server.https.enabled"
+	HTTPSListenSetting             = "server.https.listen_address"
+	HTTPSAdvertisedSetting         = "server.https.advertised_address"
 	statusUserSetting              = "dbms.security.cluster_status_auth_enabled"
 	archivesSetting                = "db.cluster.backup.pull_interval"
 	changesSetting                 = "db.cluster.catchup.pull_interval"
 	balancingSetting               = "dbms.cluster.raft.leader_transfer.balancing_strategy"
 	leaderTagSetting               = "db.cluster.raft.leader_transfer.priority_tag"
-	// ClusterPolicySettings is how the names of the settings begin that encrypt
-	// the connections between the servers of a cluster.
-	ClusterPolicySettings = "dbms.ssl.policy.cluster."
 	// KubernetesSettings is how the names of the settings for Kubernetes begin.
 	KubernetesSettings = "dbms.kubernetes."
 )
@@ -101,7 +102,49 @@ func LeaderTag(database string) string {
 // serviceAccount is where Kubernetes puts files for the programs in a pod.
 const serviceAccount = "/var/run/secrets/kubernetes.io/serviceaccount/"
 
-var clusterSettings = []setting{
+// PolicySettings returns how the names of the settings begin that encrypt the
+// connections of a kind: cluster or https.
+func PolicySettings(kind string) string { return "dbms.ssl.policy." + kind + "." }
+
+// certificateSettings returns the settings that encrypt the connections of a kind.
+func certificateSettings(kind, enabled, trusted, clientAuthentication, clients string) []setting {
+	prefix := PolicySettings(kind)
+	return []setting{
+		{name: prefix + "enabled", value: "false", valid: aBoolean, used: true, description: enabled},
+		{name: prefix + "base_directory", value: "certificates/" + kind, valid: aPath, used: true,
+			description: "The directory of the files that the other settings of the policy name."},
+		{name: prefix + "private_key", value: "private.key", valid: aPath, used: true,
+			description: "The file with the private key of the server, without a password."},
+		{name: prefix + "public_certificate", value: "public.crt", valid: aPath, used: true,
+			description: "The file with the certificate of the server."},
+		{name: prefix + "trusted_dir", value: "trusted", valid: aPath, used: true, description: trusted},
+		{name: prefix + "revoked_dir", value: "revoked", valid: aPath, used: true,
+			description: "The directory of lists of revoked certificates. It need not exist."},
+		{name: prefix + "client_auth", value: clientAuthentication, valid: oneOf("NONE", "OPTIONAL", "REQUIRE"), used: true, description: clients},
+		{name: prefix + "verify_hostname", value: "true", valid: aBoolean, used: true,
+			description: "Whether the certificate of another server must have its name."},
+		{name: prefix + "trust_all", value: "false", valid: aBoolean, used: true,
+			description: "Whether the server accepts every certificate. Only for finding problems."},
+		{name: prefix + "tls_versions", value: "TLSv1.2,TLSv1.3", valid: someTexts, used: true,
+			description: "The versions of TLS that the server uses."},
+		{name: prefix + "ciphers", valid: someTexts, used: true,
+			description: "The cipher suites for TLSv1.2. Without a value, and for TLSv1.3, all safe ones."},
+	}
+}
+
+var clusterPolicySettings = certificateSettings("cluster",
+	"Whether the servers of a cluster encrypt their connections, and show each other their certificates.",
+	"The directory of the certificates that the server trusts. Who has a key for one of them, or for one that they signed, can read and change all databases.",
+	"REQUIRE", "Whether a server that connects to this one must show its certificate. With another value than REQUIRE, everybody can connect.")
+
+var httpsPolicySettings = certificateSettings("https",
+	"Whether the server has a certificate for HTTPS. "+HTTPSSetting+" needs it.",
+	"The directory of the certificates that the server trusts when clients show theirs. It need not exist unless they have to.",
+	"OPTIONAL", "Whether clients must show a certificate, in addition to their user and password.")
+
+var clusterSettings = slices.Concat(clusterOnlySettings, clusterPolicySettings, httpsPolicySettings)
+
+var clusterOnlySettings = []setting{
 	{name: ClusterEndpointsSetting, valid: socketAddresses, used: true,
 		description: "The cluster addresses of the servers of a cluster, separated by commas. With it, serve-root is one of them."},
 	{name: ClusterResolverSetting, value: "LIST", valid: oneOf("LIST", "DNS", "SRV", "K8S"), used: true,
@@ -134,28 +177,6 @@ var clusterSettings = []setting{
 		description: "The host in the addresses at which the server waits, if they name none. 0.0.0.0 stands for all networks of the machine."},
 	{name: DefaultAdvertisedSetting, value: "localhost", valid: aHostname, used: true,
 		description: "The host in the addresses that the server tells others, if they name none."},
-	{name: ClusterPolicySettings + "enabled", value: "false", valid: aBoolean, used: true,
-		description: "Whether the servers of a cluster encrypt their connections, and show each other their certificates."},
-	{name: ClusterPolicySettings + "base_directory", value: "certificates/cluster", valid: aPath, used: true,
-		description: "The directory of the files that the other settings of the policy name."},
-	{name: ClusterPolicySettings + "private_key", value: "private.key", valid: aPath, used: true,
-		description: "The file with the private key of the server, without a password."},
-	{name: ClusterPolicySettings + "public_certificate", value: "public.crt", valid: aPath, used: true,
-		description: "The file with the certificate of the server."},
-	{name: ClusterPolicySettings + "trusted_dir", value: "trusted", valid: aPath, used: true,
-		description: "The directory of the certificates that the server trusts. Who has a key for one of them, or for one that they signed, can read and change all databases."},
-	{name: ClusterPolicySettings + "revoked_dir", value: "revoked", valid: aPath, used: true,
-		description: "The directory of lists of revoked certificates. It need not exist."},
-	{name: ClusterPolicySettings + "client_auth", value: "REQUIRE", valid: oneOf("NONE", "OPTIONAL", "REQUIRE"), used: true,
-		description: "Whether a server that connects to this one must show its certificate. With another value than REQUIRE, everybody can connect."},
-	{name: ClusterPolicySettings + "verify_hostname", value: "true", valid: aBoolean, used: true,
-		description: "Whether the certificate of another server must have its name."},
-	{name: ClusterPolicySettings + "trust_all", value: "false", valid: aBoolean, used: true,
-		description: "Whether the server accepts every certificate. Only for finding problems."},
-	{name: ClusterPolicySettings + "tls_versions", value: "TLSv1.2,TLSv1.3", valid: someTexts, used: true,
-		description: "The versions of TLS that the server uses."},
-	{name: ClusterPolicySettings + "ciphers", valid: someTexts, used: true,
-		description: "The cipher suites for TLSv1.2. Without a value, and for TLSv1.3, all safe ones."},
 	{name: KubernetesSettings + "address", value: "kubernetes.default.svc:443", valid: aSocketAddress, used: true,
 		description: "The address of the API of Kubernetes."},
 	{name: KubernetesSettings + "ca_crt", value: serviceAccount + "ca.crt", valid: aPath, used: true,
@@ -174,6 +195,14 @@ var clusterSettings = []setting{
 		description: "Whether a server of a cluster answers HTTP requests about the cluster, such as those of load balancers."},
 	{name: HTTPListenSetting, value: ":7474", valid: aSocketAddress, used: true,
 		description: "The address at which a server of a cluster waits for HTTP requests."},
+	{name: HTTPAdvertisedSetting, value: ":7474", valid: aSocketAddress, used: true,
+		description: "The address for HTTP requests that SHOW SERVERS has."},
+	{name: HTTPSSetting, value: "false", valid: aBoolean, used: true,
+		description: "Whether a server of a cluster answers the same requests over HTTPS."},
+	{name: HTTPSListenSetting, value: ":7473", valid: aSocketAddress, used: true,
+		description: "The address at which a server of a cluster waits for HTTPS requests."},
+	{name: HTTPSAdvertisedSetting, value: ":7473", valid: aSocketAddress, used: true,
+		description: "The address for HTTPS requests that SHOW SERVERS has."},
 	{name: statusUserSetting, value: "true", valid: aBoolean, used: true,
 		description: "Whether the HTTP requests about a cluster need a user and a password."},
 	{name: archivesSetting, value: "1m", valid: aDuration("", 0), used: true,

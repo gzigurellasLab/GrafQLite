@@ -36,6 +36,7 @@ type Config struct {
 	// The addresses at which clients and other servers reach this one.
 	BoltAddress, ClusterAddress, RaftAddress string
 	RoutingAddress                           string // "" without server-side routing
+	HTTPAddress, HTTPSAddress                string // "" if it does not answer there
 	ClusterListener, RaftListener            net.Listener
 	// Endpoints returns the cluster addresses of servers to begin with.
 	Endpoints func(ctx context.Context) ([]string, error)
@@ -148,6 +149,7 @@ func Open(config Config) (*Node, error) {
 	}
 	self.Address, self.ClusterAddress, self.RaftAddress = config.BoltAddress, config.ClusterAddress, config.RaftAddress
 	self.RoutingAddress, self.Version = config.RoutingAddress, config.Version
+	self.HTTPAddress, self.HTTPSAddress = config.HTTPAddress, config.HTTPSAddress
 	if err := importStandalone(config.Root, current, self); err != nil {
 		return nil, err
 	}
@@ -414,6 +416,7 @@ func (n *Node) updateServers() error {
 		if now != addressesOf(server) || version != server.Version {
 			server.Address, server.ClusterAddress, server.RaftAddress = now.Bolt, now.Cluster, now.Raft
 			server.RoutingAddress, server.Version = now.Routing, version
+			server.HTTPAddress, server.HTTPSAddress = now.HTTP, now.HTTPS
 			if err := n.manager.MoveServer(server); err != nil {
 				return err
 			}
@@ -451,7 +454,7 @@ func (n *Node) changeState(change func(*state) bool) error {
 }
 
 func addressesOf(server db.ManagedServer) addresses {
-	return addresses{Bolt: server.Address, Cluster: server.ClusterAddress, Raft: server.RaftAddress, Routing: server.RoutingAddress}
+	return addresses{Bolt: server.Address, Cluster: server.ClusterAddress, Raft: server.RaftAddress, Routing: server.RoutingAddress, HTTP: server.HTTPAddress, HTTPS: server.HTTPSAddress}
 }
 
 // askPeers sends the status of this server to all that it knows. They answer

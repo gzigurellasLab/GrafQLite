@@ -68,6 +68,8 @@ type addresses struct {
 	Cluster string `json:"cluster"`
 	Raft    string `json:"raft"`
 	Routing string `json:"routing,omitempty"` // for transactions that a server passes
+	HTTP    string `json:"http,omitempty"`    // for questions about the cluster
+	HTTPS   string `json:"https,omitempty"`
 }
 
 // A promise is for one attempt of a server to found a cluster.
