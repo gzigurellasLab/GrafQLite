@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // newTestClusterWithClients has a default database on all servers, and no
@@ -23,11 +24,29 @@ func newTestClusterWithClients(t *testing.T, count int) *testServers {
 // returns its rows.
 func (s *testServers) command(query string) []string {
 	s.t.Helper()
-	rows, err := s.ask(s.leaderIndex(), "system", query)
+	var rows []string
+	err := withLeader(func() (err error) {
+		rows, err = s.ask(s.leaderIndex(), "system", query)
+		return err
+	})
 	if err != nil {
 		s.t.Fatalf("%s: %v", query, err)
 	}
 	return rows
+}
+
+// withLeader repeats what no leader has taken. On a slow machine the leader can
+// change at any time.
+func withLeader(run func() error) error {
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		err := run()
+		if err == nil || time.Now().After(end) {
+			return err
+		}
+		if text := err.Error(); !strings.Contains(text, "Cluster.NotALeader") && !strings.Contains(text, "Transaction.LeaderSwitch") {
+			return err
+		}
+	}
 }
 
 func (s *testServers) refuse(query, code string) {

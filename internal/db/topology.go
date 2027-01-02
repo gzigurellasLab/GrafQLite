@@ -1613,8 +1613,13 @@ func (m *Manager) AddSecondaryReplicas(database string, count int) error {
 // explicit topology reallocation. The secondary data is retained; the old
 // primary copy is removed after the placement commit. Options are restricted
 // to the topology supported by this file-per-database runtime.
+//
+// In a cluster, it lets a replica of a database in another cluster take writes.
 func (m *Manager) PromoteReplicaDatabase(database string, options map[string]any) error {
 	database = m.FoldName(database)
+	if m.InCluster() {
+		return m.promoteInCluster(database, options)
+	}
 	primaries, err := topologyCountOption(options, "primaries", 1)
 	if err != nil {
 		return err

@@ -144,14 +144,20 @@ func (m *Manager) SetClusterTopology(name string, primaries, secondaries int) er
 		if primaries == 1 && database.Primaries > 1 {
 			return topologyError(gqlstatus.New("51N57", "It is not possible to change from several primaries to a single one. Create the database again from a backup instead."))
 		}
-		roles, err := t.allocate(name, database.Members, primaries, secondaries, m.cluster.mayGet(database.ID))
-		if err != nil {
-			return err
-		}
-		database.Primaries, database.Secondaries = primaries, secondaries
-		database.setRoles(roles)
-		return nil
+		return m.cluster.setCopies(t, name, primaries, secondaries)
 	})
+}
+
+// setCopies chooses the servers for another number of copies.
+func (c *clusterMember) setCopies(t *topologyCatalog, name string, primaries, secondaries int) error {
+	database := t.Databases[name]
+	roles, err := t.allocate(name, database.Members, primaries, secondaries, c.mayGet(database.ID))
+	if err != nil {
+		return err
+	}
+	database.Primaries, database.Secondaries = primaries, secondaries
+	database.setRoles(roles)
+	return nil
 }
 
 type copyRole struct {
@@ -343,7 +349,7 @@ func (m *Manager) CopiesOf(name string) string {
 }
 
 func (m *Manager) setAccessInCluster(name string, readOnly bool) error {
-	err := m.changeTopology(func(t *topologyCatalog) error {
+	return m.changeAccess(func(t *topologyCatalog) error {
 		if t.Databases[name] == nil {
 			return fmt.Errorf("database %q does not exist", name)
 		}
@@ -356,7 +362,11 @@ func (m *Manager) setAccessInCluster(name string, readOnly bool) error {
 		t.AccessModes[name] = readOnly
 		return nil
 	})
-	if err != nil {
+}
+
+// changeAccess is changeTopology for who may write to a database.
+func (m *Manager) changeAccess(change func(t *topologyCatalog) error) error {
+	if err := m.changeTopology(change); err != nil {
 		return err
 	}
 	m.mu.RLock()

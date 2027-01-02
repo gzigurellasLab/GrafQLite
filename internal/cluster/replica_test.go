@@ -138,3 +138,40 @@ func TestReplicaThatIsFarBehind(t *testing.T) {
 	other.expect("copy", 3, countFilms, "[[14]]")
 	waitUntil(t, "the files of the old copies", func() bool { return fmt.Sprint(other.files()) == "6" }) // neo4j and copy
 }
+
+func TestPromoteAReplica(t *testing.T) {
+	main, other, addresses := twoClusters(t)
+	config := `{replicaConfig: {remote: 'films', addresses: ` + addresses + `}}`
+	for _, name := range []string{"copy", "second"} {
+		other.command(`CYPHER 25 CREATE REPLICA DATABASE ` + name + ` TOPOLOGY 2 PRIMARIES OPTIONS ` + config + ` WAIT 30 SECONDS`)
+		other.expect(name, 2, countFilms, "[[10]]")
+	}
+	other.refuse(`CALL dbms.promoteReplicaDatabase('nobody', {})`, "nobody")
+	other.refuse(`CALL dbms.promoteReplicaDatabase('neo4j', {})`, "not a replica")
+	other.refuse(`CALL dbms.promoteReplicaDatabase('copy', {primaries: 4})`, "4")
+	other.refuse(`CALL dbms.promoteReplicaDatabase('copy', {servers: 4})`, "servers")
+	other.refuse(`CALL dbms.promoteReplicaDatabase('copy', {primaries: 'a'})`, "primaries")
+
+	other.command(`CALL dbms.promoteReplicaDatabase('copy', {})`)
+	other.command(`CALL dbms.promoteReplicaDatabase('second', {primaries: 2, secondaries: 1})`)
+	other.write("copy", `CREATE (:Film {title: 'Own'})`)
+	main.write("films", `CREATE (:Film {title: 'Heat'})`)
+	main.write("films", `CREATE (:Film {title: 'Ronin'})`)
+	other.expect("copy", 2, countFilms, "[[11]]")
+	other.expect("second", 3, countFilms, "[[10]]")
+	other.expect("copy", 2, `MATCH (f:Film {title: 'Own'}) RETURN count(f)`, "[[1]]")
+	other.show(0, `SHOW DATABASE copy YIELD type, access, options RETURN DISTINCT type + ' ' + access + ' ' + size(keys(options))`, "standard read-write 0")
+	other.command(`ALTER DATABASE copy SET OPTION txLogEnrichment 'FULL'`)
+	other.refuse(`CALL dbms.promoteReplicaDatabase('copy', {})`, "not a replica")
+
+	// The main cluster comes back: it follows the promoted database.
+	var back []string
+	for _, one := range other.addresses {
+		back = append(back, "'"+one.Cluster+"'")
+	}
+	main.command(`DROP DATABASE films WAIT 30 SECONDS`)
+	main.command(`CYPHER 25 CREATE REPLICA DATABASE films OPTIONS {replicaConfig: {remote: 'copy', addresses: [` + strings.Join(back, ", ") + `]}} WAIT 30 SECONDS`)
+	main.expect("films", 3, countFilms, "[[11]]")
+	other.write("copy", `CREATE (:Film {title: 'Alien'})`)
+	main.expect("films", 3, countFilms, "[[12]]")
+}

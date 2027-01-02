@@ -484,7 +484,7 @@ func TestDBMSPromoteReplicaDatabaseSchedulesManagedOperation(t *testing.T) {
 	}); err == nil {
 		t.Fatal("empty database name was accepted")
 	}
-	if _, err := ExecParams(graph.New(), mustParse(t, `CALL dbms.promoteReplicaDatabase('analytics', {})`), nil); err == nil || !strings.Contains(err.Error(), "managed database context") {
+	if _, err := ExecParams(graph.New(), mustParse(t, `CALL dbms.promoteReplicaDatabase('analytics', {})`), nil); err == nil || !strings.Contains(err.Error(), "called against the system database") {
 		t.Fatalf("promotion without manager context = %v", err)
 	}
 }

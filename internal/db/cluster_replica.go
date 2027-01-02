@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"errors"
+	"fmt"
 )
 
 // ReplicaSource is the database of another cluster that a replica follows.
@@ -67,4 +68,46 @@ func (t *topologyCatalog) readReplicaAgain(name string, old *ClusterDatabase) er
 	}
 	t.Databases[name] = next
 	return nil
+}
+
+// promoteInCluster ends the connection of a replica with the other cluster. It
+// takes writes from then on. The group of its copies has all changes that a
+// client has seen, so it goes on without waiting for servers that are away.
+func (m *Manager) promoteInCluster(name string, options map[string]any) error {
+	failed := func(format string, args ...any) error {
+		return fmt.Errorf("Could not promote database '%s'. "+format, append([]any{name}, args...)...)
+	}
+	for option := range options {
+		if option != "primaries" && option != "secondaries" {
+			return failed("The option '%s' is unknown.", option)
+		}
+	}
+	return m.changeAccess(func(t *topologyCatalog) error {
+		name := m.resolveNameLocked(name)
+		database := t.Databases[name]
+		switch {
+		case database == nil:
+			return failed("No database exists with that name or alias.")
+		case database.Replica == nil:
+			return failed("It is not a replica of a database in another cluster.")
+		case !database.Formed:
+			return failed("It does not have the data of the other cluster yet.")
+		}
+		primaries, err := topologyCountOption(options, "primaries", database.Primaries)
+		if err != nil {
+			return err
+		}
+		secondaries, err := topologyCountOption(options, "secondaries", database.Secondaries)
+		if err != nil {
+			return err
+		}
+		if err := checkCopies("alter", primaries, secondaries); err != nil {
+			return err
+		}
+		database.Replica = nil
+		if primaries == database.Primaries && secondaries == database.Secondaries {
+			return nil
+		}
+		return m.cluster.setCopies(t, name, primaries, secondaries)
+	})
 }
