@@ -146,6 +146,7 @@ func (p *parser) parseCallClause() (Clause, error) {
 	if p.at(tLParen) {
 		argsProvided = true
 		p.pos++
+		p.follow("')'")
 		for !p.at(tRParen) {
 			e, err := p.parseExpr()
 			if err != nil {

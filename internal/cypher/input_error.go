@@ -230,11 +230,7 @@ func (p *parser) joinExpected(words []string) string {
 // expectedRank sorts descriptions before words, and numbers after them.
 func (p *parser) expectedRank(word string) int {
 	switch {
-	case word == "a variable name":
-		return -1
-	case word == "a parameter":
-		return 1
-	case word == "a string", word == "an identifier":
+	case word == "an identifier":
 		return 2
 	case word == "'FOREACH'" && p.cypherVersion != "25":
 		return 2
@@ -248,6 +244,9 @@ func (p *parser) expectedRank(word string) int {
 
 // sortedWord is the word that a keyword of several words is sorted by.
 func sortedWord(word string) string {
+	if !strings.HasPrefix(word, "'") {
+		return word
+	}
 	return strings.TrimPrefix(word[strings.LastIndex(word, " ")+1:], "'")
 }
 
@@ -295,6 +294,9 @@ func (p *parser) followClause() {
 func (p *parser) wrongClause(first, wholeQuery bool) error {
 	switch {
 	case first && wholeQuery:
+		if err := p.incompleteCommand(); err != nil {
+			return err
+		}
 		return p.wrongInput(p.statements()...)
 	case first && p.cypherVersion == "25":
 		return p.wrongInput(append(p.clauses(), "'{'")...)

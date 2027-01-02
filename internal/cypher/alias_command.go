@@ -111,8 +111,15 @@ func ParseAliasCommand(query string) (*AliasCommand, error) {
 	return c, nil
 }
 
+func (p *parser) aliasName() (CommandText, error) {
+	if p.atEOF() {
+		return CommandText{}, p.wrongInput("a database name", "a parameter")
+	}
+	return p.commandName()
+}
+
 func (p *parser) parseAliasCommand(c *AliasCommand) (err error) {
-	if c.Name, err = p.commandName(); err != nil {
+	if c.Name, err = p.aliasName(); err != nil {
 		return err
 	}
 	switch {
@@ -127,7 +134,7 @@ func (p *parser) parseAliasCommand(c *AliasCommand) (err error) {
 		if err := p.expectWord("DATABASE"); err != nil {
 			return err
 		}
-		if c.Target, err = pointer(p.commandName()); err != nil {
+		if c.Target, err = pointer(p.aliasName()); err != nil {
 			return err
 		}
 		if p.takeWords("at") {
