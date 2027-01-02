@@ -380,7 +380,7 @@ func mayChange(name string) bool {
 func checkSetting(name, value string) (valid bool, message string) {
 	s := settingNamed(name)
 	if s == nil {
-		return false, fmt.Sprintf("Unknown configuration setting %q", name)
+		return false, unknownSetting(name)
 	}
 	value = strings.TrimSpace(value)
 	if !s.valid.accepts(value) && !(s.nullable && strings.EqualFold(value, "null")) {

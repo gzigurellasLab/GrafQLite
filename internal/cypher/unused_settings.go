@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -9,7 +10,8 @@ import (
 // ignore: they are about the Java machine, its caches, files, and threads, or
 // about parts of Neo4j that GrafQLite does not have. Settings that would change
 // results, limits, or what users may do are not here, so that the server refuses
-// them.
+// them. New databases have only one format, and full-text indexes are always up
+// to date, which is more than an eventually consistent one promises.
 var unusedSettings = strings.Fields(`
 db.checkpoint
 db.checkpoint.interval.time
@@ -18,6 +20,9 @@ db.checkpoint.interval.volume
 db.checkpoint.iops.limit
 db.checkpoint.throughput.limit
 db.filewatcher.enabled
+db.format
+db.index.fulltext.eventually_consistent
+dbms.cypher.infer_schema_parts
 server.bolt.connection_keep_alive
 server.bolt.connection_keep_alive_for_requests
 browser.allow_outgoing_connections
@@ -195,6 +200,26 @@ server.threads.worker_count
 server.unmanaged_extension_classes
 server.windows_service_name
 `)
+
+// unsupportedSettings are the other settings in the manual that do not work.
+var unsupportedSettings = strings.Fields(`
+db.memory.transaction.max
+db.memory.transaction.total.max
+dbms.memory.transaction.total.max
+dbms.security.key.name
+dbms.security.keystore.password
+dbms.security.keystore.path
+server.bolt.additional_listen_addresses
+server.bolt.unix_socket_auth
+server.bolt.unix_socket_enabled
+`)
+
+func unknownSetting(name string) string {
+	if slices.ContainsFunc(unsupportedSettings, func(other string) bool { return strings.EqualFold(other, name) }) {
+		return fmt.Sprintf("GrafQLite does not support the setting %q", name)
+	}
+	return fmt.Sprintf("Unknown configuration setting %q", name)
+}
 
 // KnownSetting reports whether a server has a setting.
 func KnownSetting(name string) bool {
