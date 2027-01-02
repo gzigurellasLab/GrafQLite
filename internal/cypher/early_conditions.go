@@ -2,6 +2,7 @@ package cypher
 
 import (
 	"maps"
+	"slices"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
@@ -160,10 +161,14 @@ func joinIndependentNode(g *graph.Graph, ctx *EvalCtx, rows []row, pattern Patte
 	}
 	matchNodes := func() ([]matchFrame, error) { return matchPattern(g, ctx, []row{{}}, pattern) }
 	if node.Var != "" && ctx.candidatesDependOnRow(node.Var) {
-		if plannerSchemaIndexAllowed(ctx, node.Var) && nodeHasUsableIndexAccessForRow(g, ctx, rows[0], node) {
+		if plannerSchemaIndexAllowed(ctx, node.Var) && nodeHasUsableIndexAccessForRow(g, ctx, rows[0], node) &&
+			!(joinsByEquality(conditions, node.Var) && constantsFindNode(g, ctx, rows[0], node)) {
 			return nil, false, nil
 		}
-		matchNodes = func() ([]matchFrame, error) { return matchWithoutIndexes(g, ctx, pattern) }
+		matchNodes = func() ([]matchFrame, error) {
+			defer ctx.keepIndexValues(node.Var, true)()
+			return matchPattern(g, ctx, []row{{}}, pattern)
+		}
 	}
 	if kept == nil {
 		kept = &joinedNodes{}
@@ -208,15 +213,40 @@ func joinIndependentNode(g *graph.Graph, ctx *EvalCtx, rows []row, pattern Patte
 	return frames, true, nil
 }
 
-// matchWithoutIndexes matches a pattern of one node without the values of the
-// indexes, which need a row.
-func matchWithoutIndexes(g *graph.Graph, ctx *EvalCtx, pattern Pattern) ([]matchFrame, error) {
-	equal, member, inRange, spatial := ctx.indexPredicates, ctx.indexMembershipPredicates, ctx.rangeIndexPredicates, ctx.spatialIndexPredicates
-	defer func() {
-		ctx.indexPredicates, ctx.indexMembershipPredicates, ctx.rangeIndexPredicates, ctx.spatialIndexPredicates = equal, member, inRange, spatial
-	}()
-	ctx.indexPredicates, ctx.indexMembershipPredicates, ctx.rangeIndexPredicates, ctx.spatialIndexPredicates = nil, nil, nil, nil
-	return matchPattern(g, ctx, []row{{}}, pattern)
+// constantsFindNode reports whether an index finds a node by values that are the
+// same for each row, and none finds it by the values of a row.
+func constantsFindNode(g *graph.Graph, ctx *EvalCtx, r row, node NodeElem) bool {
+	finds := func(constant bool) bool {
+		defer ctx.keepIndexValues(node.Var, constant)()
+		return nodeHasUsableIndexAccessForRow(g, ctx, r, node)
+	}
+	return finds(true) && !finds(false)
+}
+
+// joinsByEquality reports whether a condition compares a value of the variable
+// with one of other variables.
+func joinsByEquality(conditions []earlyCondition, variable string) bool {
+	return slices.ContainsFunc(conditions, func(condition earlyCondition) bool {
+		own, _ := ownSide(condition.expression, variable)
+		return own != nil
+	})
+}
+
+// ownSide returns the sides of an equality of which one has just this variable,
+// that one first, or nil for other conditions.
+func ownSide(condition Expr, variable string) (own, other Expr) {
+	equality, ok := condition.(BinExpr)
+	if !ok || equality.Op != "=" {
+		return nil, nil
+	}
+	own, other = equality.L, equality.R
+	if !referencedVariables(own)[variable] {
+		own, other = other, own
+	}
+	if variables := referencedVariables(own); len(variables) != 1 || !variables[variable] || referencedVariables(other)[variable] {
+		return nil, nil
+	}
+	return own, other
 }
 
 // partnersByEquality returns the function that finds the nodes for a row. It
@@ -225,15 +255,8 @@ func matchWithoutIndexes(g *graph.Graph, ctx *EvalCtx, pattern Pattern) ([]match
 func partnersByEquality(ctx *EvalCtx, conditions []earlyCondition, nodes []matchFrame, variable string) func(*EvalCtx, row) []matchFrame {
 	all := func(*EvalCtx, row) []matchFrame { return nodes }
 	for _, condition := range conditions {
-		equality, ok := condition.expression.(BinExpr)
-		if !ok || equality.Op != "=" {
-			continue
-		}
-		own, other := equality.L, equality.R
-		if ownVariables := referencedVariables(own); !ownVariables[variable] {
-			own, other = other, own
-		}
-		if variables := referencedVariables(own); len(variables) != 1 || !variables[variable] || referencedVariables(other)[variable] {
+		own, other := ownSide(condition.expression, variable)
+		if own == nil {
 			continue
 		}
 		table := map[any][]matchFrame{}

@@ -1,6 +1,7 @@
 package cypher
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -187,25 +188,61 @@ func (ctx *EvalCtx) candidatesDependOnRow(variable string) bool {
 	if _, exists := ctx.idPredicates[variable]; exists {
 		return true
 	}
-	depends := func(value Expr) bool {
-		if in, ok := value.(indexMembershipInExpr); ok {
-			value = in.expression
-		}
-		return value != nil && !authorizationConstantExpr(value)
-	}
 	for _, values := range []map[string]Expr{ctx.indexPredicates[variable], ctx.indexMembershipPredicates[variable]} {
 		for _, value := range values {
-			if depends(value) {
+			if dependsOnRow(value) {
 				return true
 			}
 		}
 	}
 	for _, predicate := range ctx.rangeIndexPredicates[variable] {
-		if depends(predicate.Value) || depends(predicate.SecondValue) {
+		if predicate.dependsOnRow() {
+			return true
+		}
+	}
+	for _, predicate := range ctx.spatialIndexPredicates[variable] {
+		if predicate.dependsOnRow() {
 			return true
 		}
 	}
 	return false
+}
+
+func dependsOnRow(value Expr) bool {
+	if in, ok := value.(indexMembershipInExpr); ok {
+		value = in.expression
+	}
+	return value != nil && !authorizationConstantExpr(value) && (len(referencedVariables(value)) != 0 || !givesSameValue(value))
+}
+
+func (p IndexRangePredicate) dependsOnRow() bool {
+	return dependsOnRow(p.Value) || dependsOnRow(p.SecondValue)
+}
+
+func (p SpatialIndexPredicate) dependsOnRow() bool {
+	return dependsOnRow(p.Point) || dependsOnRow(p.LowerLeft) || dependsOnRow(p.UpperRight) || dependsOnRow(p.Radius)
+}
+
+// keepIndexValues leaves only the values for the indexes of a variable that are
+// the same for each row, or only the others. The result undoes it.
+func (ctx *EvalCtx) keepIndexValues(variable string, constant bool) (undo func()) {
+	equal, member, inRange, spatial := ctx.indexPredicates, ctx.indexMembershipPredicates, ctx.rangeIndexPredicates, ctx.spatialIndexPredicates
+	ctx.indexPredicates = keepValues(equal, variable, func(value Expr) bool { return dependsOnRow(value) != constant })
+	ctx.indexMembershipPredicates = keepValues(member, variable, func(value Expr) bool { return dependsOnRow(value) != constant })
+	ctx.rangeIndexPredicates = keepValues(inRange, variable, func(p IndexRangePredicate) bool { return p.dependsOnRow() != constant })
+	ctx.spatialIndexPredicates = keepValues(spatial, variable, func(p SpatialIndexPredicate) bool { return p.dependsOnRow() != constant })
+	return func() {
+		ctx.indexPredicates, ctx.indexMembershipPredicates, ctx.rangeIndexPredicates, ctx.spatialIndexPredicates = equal, member, inRange, spatial
+	}
+}
+
+func keepValues[P any](predicates map[string]map[string]P, variable string, keep func(P) bool) map[string]map[string]P {
+	kept := maps.Clone(predicates)
+	if values, exists := kept[variable]; exists {
+		kept[variable] = maps.Clone(values)
+		maps.DeleteFunc(kept[variable], func(_ string, p P) bool { return !keep(p) })
+	}
+	return kept
 }
 
 // comparesWithNull tells whether a property of a pattern has to be equal to a
