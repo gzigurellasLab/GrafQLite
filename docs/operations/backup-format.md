@@ -32,6 +32,32 @@ fsynced before creation succeeds. A checkpoint is completed before archive captu
 the archive therefore represents one committed state, not an arbitrary WAL
 prefix.
 
+## Archive version 3
+
+The archives of a running server say `GrafQLite backup v3` in `.gqlb-version`.
+They have the manifest of version 2, and exactly two other entries:
+
+- `information.json` describes the archive: the name and the ID of the database,
+  the time in UTC, whether it is full, and the lowest and the highest number of
+  its transactions. `position` is the place in the history of the database, with
+  the ID of this history, the number of the last transaction, and its checksum.
+  `metadata` is a checksum of the schema and the other metadata.
+- A full archive has the database as `database.gqlite`.
+- A differential archive has `changes.log` instead, and its information has the
+  position `after`, at which it begins. The records are those of the
+  [log of a database](single-file-format.md). They can begin with metadata that
+  is already in the archive before.
+
+The second entry can be compressed with Deflate. An archive continues another one
+if both have the same history, and the other one ends neither before `after` nor
+behind the own end. So the first differential archive can overlap with a full
+one. Restore reads the information of all archives in the directory, finds those
+that lead to the wanted one, checks their digests and that no transaction is
+missing, and adds the records to the full database in a staging file. It then
+goes on as for version 2. `TestDifferentialBackups`,
+`TestDifferentialBackupOfAnotherHistory`, `TestRestoreUntil`, and
+`TestDamagedDifferentialBackup` enforce this.
+
 ## Native single-file backup and restore publication
 
 Standalone `.gqlite` backup and restore stage bytes in a uniquely created file
@@ -75,7 +101,7 @@ that an invalid ZIP entry leaves no published archive or staging file.
   their contained database format is supported by the reader.
 - Unknown or malformed archive versions fail closed and leave no destination.
 - A future archive format requires an explicit reader or migration fixture;
-  it must not be interpreted as v2.
+  it must not be interpreted as v2 or v3.
 - The archive format version is independent of the native `.gqlite` format
   version and the directory snapshot/WAL format.
 

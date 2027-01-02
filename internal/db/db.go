@@ -502,7 +502,39 @@ func (d *DB) BackupArchive(destination string) error {
 	return d.ds.BackupArchive(destination)
 }
 
-// archive returns what BackupArchive writes.
+// OnlineBackup returns an archive of the database, or of its changes after
+// another archive. The database keeps its transactions from then on.
+func (d *DB) OnlineBackup(compress bool, after *storage.BackupInformation) ([]byte, error) {
+	d.constraintsMu.RLock()
+	defer d.constraintsMu.RUnlock()
+	file, ok := d.ds.(*storage.SingleFileStore)
+	if !ok {
+		if after != nil {
+			return nil, storage.ErrNoLog
+		}
+		return d.archive()
+	}
+	request := storage.BackupRequest{Database: d.databaseName, DatabaseID: d.Info().ID, Compress: compress}
+	if after != nil {
+		request.After, request.Metadata = &after.Position, after.Metadata
+	}
+	return file.OnlineBackup(request)
+}
+
+// onlineBackup is OnlineBackup for a procedure. What another archive says about
+// itself is in JSON, or empty.
+func (d *DB) onlineBackup(compress bool, after string) ([]byte, error) {
+	if after == "" {
+		return d.OnlineBackup(compress, nil)
+	}
+	var parent storage.BackupInformation
+	if err := json.Unmarshal([]byte(after), &parent); err != nil {
+		return nil, fmt.Errorf("read the information of the former archive: %w", err)
+	}
+	return d.OnlineBackup(compress, &parent)
+}
+
+// archive returns what BackupArchive writes. The caller has constraintsMu.
 func (d *DB) archive() ([]byte, error) {
 	directory, err := os.MkdirTemp("", "gql-backup-*")
 	if err != nil {
@@ -510,7 +542,7 @@ func (d *DB) archive() ([]byte, error) {
 	}
 	defer os.RemoveAll(directory) //nolint:errcheck
 	file := filepath.Join(directory, "archive.gqlb")
-	if err := d.BackupArchive(file); err != nil {
+	if err := d.ds.BackupArchive(file); err != nil {
 		return nil, err
 	}
 	return os.ReadFile(file)

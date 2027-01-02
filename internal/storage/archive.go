@@ -342,10 +342,14 @@ func RestoreArchive(source, destination string) (err error) {
 // RestoreNativeArchive validates and installs a native single-file database
 // stored in a .gqlb container. The archive is never extracted into the final
 // destination before its manifest and the single-file integrity are checked.
+//
+// A differential archive needs the archives that it continues in its folder.
 func RestoreNativeArchive(source, destination string) error {
-	if _, err := os.Stat(destination); err == nil {
-		return fmt.Errorf("storage: restore destination already exists: %s", destination)
-	} else if !os.IsNotExist(err) {
+	return RestoreNativeArchiveUntil(source, destination, Until{})
+}
+
+func restoreNativeArchive(source, destination string) error {
+	if err := mustNotExist(destination); err != nil {
 		return err
 	}
 	r, err := zip.OpenReader(source)

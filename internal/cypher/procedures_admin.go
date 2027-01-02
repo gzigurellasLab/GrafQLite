@@ -15,7 +15,7 @@ import (
 const DatabaseCheckpointParam = "__gql.databaseCheckpoint"
 
 // DatabaseBackupParam carries a function that returns an archive of the
-// database.
+// database, or of what it has changed after another archive.
 const DatabaseBackupParam = "__gql.databaseBackup"
 
 // backupPart is the size of a row of grafqlite.backup().
@@ -25,15 +25,21 @@ func registerBackupProcedureLocked() {
 	storeUnlocked(&Procedure{
 		Name:        "grafqlite.backup",
 		Description: "Returns an archive of the database in parts, as gql backup writes it.",
-		Outs:        []ProcOut{{Name: "data", Type: "BYTEARRAY", Description: "The next part of the archive."}},
-		Mode:        TxReadOnly, Admin: true, BuiltIn: true,
-		Fn: func(tx *Tx, _ []any) ([][]any, error) {
+		Args: []ProcParam{
+			{Name: "after", Type: "STRING", Default: "", HasDefault: true, Optional: true, Description: "What another archive says about itself, in JSON. The result has only the changes after this archive."},
+			{Name: "compress", Type: "BOOLEAN", Default: true, HasDefault: true, Optional: true, Description: "Whether to compress the archive."},
+		},
+		Outs: []ProcOut{{Name: "data", Type: "BYTEARRAY", Description: "The next part of the archive."}},
+		Mode: TxReadOnly, Admin: true, BuiltIn: true,
+		Fn: func(tx *Tx, args []any) ([][]any, error) {
 			value, _ := tx.ContextValue(DatabaseBackupParam)
-			backup, _ := value.(func() ([]byte, error))
+			backup, _ := value.(func(compress bool, after string) ([]byte, error))
 			if backup == nil {
 				return nil, errors.New("grafqlite.backup requires a database storage context")
 			}
-			archive, err := backup()
+			after, _ := args[0].(string)
+			compress, _ := args[1].(bool)
+			archive, err := backup(compress, after)
 			if err != nil {
 				return nil, err
 			}

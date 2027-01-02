@@ -90,7 +90,7 @@ func (d *DB) setServices(params cypher.Params) {
 	params[cypher.QueryStatisticsParam] = &d.queryStatistics
 	params[cypher.ChangeCaptureServiceParam] = d
 	params[cypher.DatabaseCheckpointParam] = func() error { return d.Checkpoint() }
-	params[cypher.DatabaseBackupParam] = d.archive
+	params[cypher.DatabaseBackupParam] = d.onlineBackup
 	params[cypher.CreateTokenParam] = d.CreateToken
 	params[cypher.DatabaseListLocksParam] = func() ([][]any, error) { return d.ListLocks(), nil }
 	if _, ok := params["__gql.databaseInfo"]; !ok {

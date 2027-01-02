@@ -66,7 +66,7 @@ func TestProceduresInExplicitTransactions(t *testing.T) {
 	if err != nil || len(records) < 20 {
 		t.Fatalf("%d procedures, %v", len(records), err)
 	}
-	check(`CALL grafqlite.backup() YIELD archive RETURN archive IS NOT NULL`)
+	check(`CALL grafqlite.backup() YIELD data RETURN count(data) > 0 AS any`)
 	for _, record := range records {
 		check(fmt.Sprintf("CALL %s()", record.Values[0]))
 	}

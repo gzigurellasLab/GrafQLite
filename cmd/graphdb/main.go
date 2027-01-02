@@ -148,7 +148,7 @@ const usageText = `usage:
 	gql stats <file.db|file.gqlite>
 	gql check <file.db|file.gqlite>
 	gql backup <source.db|source.gqlite> <dest.db|dest.gqlite|dest.gqlb>
-	gql backup --from <bolt://server:port> --to-path <directory> [--user USER --password PASS] [<database>...]
+	gql backup --from <bolt://server:port>[,<bolt://server:port>...] --to-path <directory> [--user USER --password PASS] [--type FULL|DIFF|AUTO] [--compress | --compress=false] [--prefer-diff-as-parent] [--skip-empty-diffs] [--skip-backup-chain-validation] [<database>...]
 	gql restore <backup.gqlb|backup.gqlite> <file.db|file.gqlite>
 	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite>
 	gql copy <source> <copy.gqlite|copy.gqlb> [--copy-schema] [--to-path-schema DIR] [--compact-node-store]
@@ -309,7 +309,7 @@ func cmdCheck(args []string) {
 }
 
 func cmdBackup(args []string) {
-	if slices.Contains(args, "--from") {
+	if slices.ContainsFunc(args, func(text string) bool { return text == "--from" || strings.HasPrefix(text, "--from=") }) {
 		backup, err := parseServerBackup(args)
 		if err == nil {
 			err = backup.run(context.Background())
