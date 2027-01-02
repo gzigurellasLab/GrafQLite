@@ -470,14 +470,9 @@ func RestoreChain(chain []BackupFile, destination string, until Until) error {
 }
 
 // AggregateChain returns a full archive in place of what BackupChain returns.
-// Other archives can continue it.
-func AggregateChain(chain []BackupFile) ([]byte, error) {
+// Other archives can continue it. It leaves files in the workplace.
+func AggregateChain(chain []BackupFile, workplace string) ([]byte, error) {
 	last := chain[len(chain)-1]
-	workplace, err := os.MkdirTemp(filepath.Dir(last.Path), ".gqlb-native-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(workplace) //nolint:errcheck
 	stage := filepath.Join(workplace, backupNativeFileName)
 	if err := joinChain(chain, stage, Until{}); err != nil {
 		return nil, err

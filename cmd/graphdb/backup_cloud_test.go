@@ -44,6 +44,7 @@ func TestBackupToCloudStorage(t *testing.T) {
 	backUp("")
 	server.run("bolt", "neo4j", `CREATE (:Film)`)
 	backUp("", "--type", "DIFF")
+	server.run("bolt", "neo4j", `CREATE (:Film)`)
 	backUp("")
 	sizes := map[string]int{}
 	smallest := 1 << 30
@@ -52,6 +53,34 @@ func TestBackupToCloudStorage(t *testing.T) {
 	}
 	if len(sizes) != 3 || smallest > 20_000 {
 		t.Errorf("the archives are not differential: %v", sizes)
+	}
+
+	run := func(arguments ...string) string {
+		t.Helper()
+		output, err := gqlCommand(arguments...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%q: %v, %s", arguments, err, output)
+		}
+		return string(output)
+	}
+	if got := run("inspect-backup", "s3://backups/my films/"); strings.Count(got, "| s3://backups/my%20films/neo4j-20") != 3 {
+		t.Errorf("all:\n%s", got)
+	}
+	if got := run("inspect-backup", "--latest-backup", "--format=JSON", "s3://backups/my films"); strings.Count(got, `"file": "s3://backups/`) != 1 {
+		t.Errorf("the last one:\n%s", got)
+	}
+	var last string
+	for path := range storage.Objects() {
+		last = max(last, path)
+	}
+	if got := run("inspect-backup", "--latest-chain", "s3:/"+last); strings.Count(got, "s3://") != 3 {
+		t.Errorf("the chain of %s:\n%s", last, got)
+	}
+	if got := run("aggregate-backup", "--from-path", "s3:/"+last, "--temp-path", workplace); !strings.Contains(got, "from 3 archives") || len(storage.Objects()) != 1 {
+		t.Errorf("one archive in place of three:\n%s", got)
+	}
+	if left, _ := os.ReadDir(workplace); len(left) != 0 {
+		t.Errorf("%d files stay in the temporary directory", len(left))
 	}
 
 	restored := filepath.Join(t.TempDir(), "restored.gqlite")
@@ -63,7 +92,7 @@ func TestBackupToCloudStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close() //nolint:errcheck
-	if result, err := d.Query(`MATCH (f:Film) RETURN count(f)`); err != nil || result.Rows[0][0] != int64(5001) {
+	if result, err := d.Query(`MATCH (f:Film) RETURN count(f)`); err != nil || result.Rows[0][0] != int64(5002) {
 		t.Errorf("%v, %v", result, err)
 	}
 	storage.Refuse = func(r *http.Request) bool { return r.Method == http.MethodPut }

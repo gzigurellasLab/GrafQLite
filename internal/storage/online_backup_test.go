@@ -236,7 +236,7 @@ func TestAggregateChain(t *testing.T) {
 	if err != nil || len(chain) != 3 {
 		t.Fatalf("%v, %v", chain, err)
 	}
-	archive, err := AggregateChain(chain)
+	archive, err := AggregateChain(chain, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
