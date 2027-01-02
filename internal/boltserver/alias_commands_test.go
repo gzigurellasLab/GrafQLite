@@ -118,6 +118,29 @@ func TestRemoteAliasOptions(t *testing.T) {
 	}
 }
 
+func TestAliasThatCannotForwardTokens(t *testing.T) {
+	server, _ := aliasServer(t)
+	run := outcomes(server, nil)
+	const create = "CREATE OR REPLACE ALIAS oidc FOR DATABASE x AT 'neo4j+s://host:7687' "
+	const note = "01N74 OIDC credential forwarding is not enabled. Use setting 'dbms.security.allow_oidc_credential_forwarding_enabled' to enable OIDC credential forwarding."
+	for _, test := range [][2]string{
+		{create + "OIDC CREDENTIAL FORWARDING", note},
+		{create + "USER ann PASSWORD 'password'", ""},
+		{"ALTER ALIAS oidc SET DATABASE TARGET y", ""},
+	} {
+		if got := run(test[0]); got != test[1] {
+			t.Errorf("%s:\n got %s\nwant %s", test[0], got, test[1])
+		}
+	}
+	if err := cypher.SetAtStartup(cypher.TokenForwardingSetting + "=true"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cypher.SetAtStartup(cypher.TokenForwardingSetting + "=false") }()
+	if got := run(create + "OIDC CREDENTIAL FORWARDING"); got != "" {
+		t.Errorf("allowed: %s", got)
+	}
+}
+
 func TestShowAliases(t *testing.T) {
 	server, run := aliasServer(t)
 	for _, query := range []string{

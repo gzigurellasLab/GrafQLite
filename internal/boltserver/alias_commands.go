@@ -82,6 +82,15 @@ func (s *Server) executeAliasCommand(c *aliasCommand) error {
 	return create(c.name, *c.target, *c.url, user, password, c.driver, c.Language, c.properties)
 }
 
+func (c *aliasCommand) notifications() []any {
+	if c.Verb != "CREATE" || c.url == nil || c.user != nil || cypher.ForwardsTokens() {
+		return nil
+	}
+	return []any{administrationNotification("WARNING", "01N74", "Neo.ClientNotification.Security.OidcCredentialForwardingNotEnabled", "SECURITY",
+		"OIDC credential forwarding is not enabled.", "Use setting '"+cypher.TokenForwardingSetting+"' to enable OIDC credential forwarding.",
+		"warn: OIDC credential forwarding disabled. Use the setting '"+cypher.TokenForwardingSetting+"' to enable OIDC credential forwarding.")}
+}
+
 func given(values map[string]any) *map[string]any {
 	if values == nil {
 		return nil

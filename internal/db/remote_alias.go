@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j/dbtype"
@@ -40,6 +41,8 @@ type remoteAlias struct {
 	Driver          map[string]any
 	DefaultLanguage string
 	Properties      map[string]any
+
+	name string // of an alias, and "" for a database on a server of the catalog
 }
 
 type remoteAliasRecord struct {
@@ -528,6 +531,7 @@ func (m *Manager) getRemoteAlias(name string) (remoteAlias, bool, error) {
 	}
 	if value, ok := m.remoteAliases[name]; ok {
 		value.Password = append([]byte(nil), value.Password...)
+		value.name = name
 		return value, true, nil
 	}
 	database := m.resolveNameLocked(name)
@@ -704,6 +708,9 @@ func beginRemoteAliasTransactionWithAccessMode(alias remoteAlias, metadata map[s
 }
 
 func beginRemoteAliasTransactionWithBearer(alias remoteAlias, metadata map[string]any, accessMode neo4j.AccessMode, bearerToken string) (RemoteTransaction, error) {
+	if err := alias.checkForwarding(bearerToken); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	auth := remoteAliasAuth(alias, bearerToken)
 	clear(alias.Password)
@@ -730,10 +737,13 @@ func beginRemoteAliasTransactionWithBearer(alias remoteAlias, metadata map[strin
 }
 
 func (alias remoteAlias) query(query string, params cypher.Params) (*cypher.Result, error) {
+	bearerToken, _ := params[cypher.RemoteBearerTokenParam].(string)
+	if err := alias.checkForwarding(bearerToken); err != nil {
+		return nil, err
+	}
 	query = stripRemoteUseClause(query)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	bearerToken, _ := params[cypher.RemoteBearerTokenParam].(string)
 	params = paramsWithoutRemoteBearerToken(params)
 	auth := remoteAliasAuth(alias, bearerToken)
 	defer clear(alias.Password)
@@ -753,6 +763,17 @@ func (alias remoteAlias) query(query string, params cypher.Params) (*cypher.Resu
 		return nil, err
 	}
 	return collectRemoteResult(ctx, result)
+}
+
+// checkForwarding returns an error if the alias would pass on the token of a
+// user and the server does not allow it.
+func (alias remoteAlias) checkForwarding(bearerToken string) error {
+	if alias.name == "" || bearerToken == "" || alias.Username != "" || len(alias.Password) > 0 || cypher.ForwardsTokens() {
+		return nil
+	}
+	return NewCommandError("Neo.ClientError.Security.Forbidden",
+		"The remote alias '"+alias.name+"' passes on the token of the user, which this server does not allow. Set '"+cypher.TokenForwardingSetting+"' to true to allow it.",
+		gqlstatus.New("42NFF"))
 }
 
 func remoteAliasAuth(alias remoteAlias, bearerToken string) neo4j.AuthToken {

@@ -148,6 +148,7 @@ gql serve-root ./data --listen 0.0.0.0 --user neo4j --password 'use-a-secret' \
 | `authorization_providers` | Who gives the roles: `native` stands for `GRANT ROLE` in this server, `oidc-work` for the groups in the token |
 | `require_local_user=true` | Only users whom `CREATE USER … SET AUTH 'oidc-work' {SET ID '…'}` names can log in |
 | `auth_cache_ttl` | How long a login holds, 10 minutes by default. Drivers then log in again on their own |
+| `allow_oidc_credential_forwarding_enabled=true` | Remote aliases with `OIDC CREDENTIAL FORWARDING` can be used. They pass the token of the user on to another server |
 
 Without `group_to_role_mapping`, a group gives the role with its name. A group
 whose role does not exist gives nothing.

@@ -330,16 +330,18 @@ func (s *Server) executeAdminQueryCoreWithParams(requester *connState, query str
 	}
 
 	if command, err := cypher.ParseAliasCommand(query); command != nil || err != nil {
+		result := &cypher.Result{}
 		if err == nil {
 			var resolved *aliasCommand
 			if resolved, err = resolveAliasCommand(command, params); err == nil {
 				err = s.executeAliasCommand(resolved)
+				result.Statuses = resolved.notifications()
 			}
 		}
 		if err != nil {
 			return nil, true, err
 		}
-		return &cypher.Result{}, true, nil
+		return result, true, nil
 	}
 	if strings.EqualFold(trimmed, "SHOW SERVERS") {
 		if s.manager == nil {
