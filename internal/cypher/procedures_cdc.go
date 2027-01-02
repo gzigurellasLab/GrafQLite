@@ -9,7 +9,7 @@ func registerCDCBuiltinsLocked() {
 		Description: "Returns the exclusive cursor for the latest committed transaction.",
 		Outs: []ProcOut{
 			{Name: "id", Type: "STRING", Description: "The change identifier."},
-			{Name: "txCommitTime", Type: "ZONED DATETIME", Description: "The commit time of the last committed transaction."},
+			{Name: "txCommitTime", Type: "ZONED DATETIME", Description: "The commit time of the last committed transaction.", inCypher25: true},
 		},
 		Fn: currentCDCResult,
 	}

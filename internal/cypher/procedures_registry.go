@@ -26,6 +26,8 @@ type ProcOut struct {
 	Type         string
 	Description  string
 	IsDeprecated bool
+	// inCypher25 marks a column that CALL without YIELD leaves out in Cypher 5.
+	inCypher25 bool
 }
 
 // Procedure is the engine's plugin ABI: a named, callable unit that receives evaluated

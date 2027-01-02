@@ -730,6 +730,17 @@ func (s *SingleFileStore) ChangeBatchesAfter(lsn uint64) []ChangeBatch {
 	return result
 }
 
+// ChangeBatchEnds returns the first and the last change batch. Their data must
+// not change.
+func (s *SingleFileStore) ChangeBatchEnds() (first, last ChangeBatch, captured bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.changeBatches) == 0 {
+		return first, last, false
+	}
+	return s.changeBatches[0], s.changeBatches[len(s.changeBatches)-1], true
+}
+
 // RemoveChanges sets a function that tells how many of the oldest change batches
 // a checkpoint removes.
 func (s *SingleFileStore) RemoveChanges(obsolete func([]ChangeBatch) int) {
