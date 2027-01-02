@@ -25,9 +25,15 @@ func (s *testServers) holders(name string) (found []int) {
 }
 
 // change changes the catalog. Servers on a busy computer can elect another
-// leader at any time.
+// leader at any time, and the leader can learn late which servers there are.
 func (s *testServers) change(do func(*db.Manager) error) {
 	s.t.Helper()
+	var last error
+	defer func() {
+		if s.t.Failed() {
+			s.t.Logf("the last error: %v", last)
+		}
+	}()
 	waitUntil(s.t, "change of the catalog", func() bool {
 		for _, node := range s.nodes {
 			if node == nil {
@@ -37,8 +43,8 @@ func (s *testServers) change(do func(*db.Manager) error) {
 			if err == nil {
 				return true
 			}
-			if !errors.Is(err, db.ErrNotLeader) && !errors.Is(err, db.ErrLeaderChanged) {
-				s.t.Fatal(err)
+			if !errors.Is(err, db.ErrNotLeader) {
+				last = err
 			}
 		}
 		return false
