@@ -13,21 +13,31 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/memlimit"
 )
 
-// csvReader reads the records of LOAD CSV. The package encoding/csv does not
-// fit: Neo4j takes a quote inside an unquoted field as text, ends lines also at
+// CSVForm says how a CSV file is written.
+type CSVForm struct {
+	Delimiter, Quote rune
+	// BackslashEscapes says that \" and \\ inside quotes stand for " and \.
+	BackslashEscapes bool
+	// OneLine says that a line end inside quotes is an error.
+	OneLine bool
+}
+
+// CSVReader reads the records of LOAD CSV and of imports. The package
+// encoding/csv does not fit: Neo4j takes a quote inside an unquoted field as text, ends lines also at
 // a lone carriage return, keeps the line ends inside quotes and tells an empty
 // quoted field from a missing one.
-type csvReader struct {
-	source    runeSource
-	file      string // for errors
-	delimiter rune
-	// backslashEscapes says that \" and \\ inside quotes stand for " and \.
-	backslashEscapes bool
-	position         int64 // of the next character
-	records          int64
+type CSVReader struct {
+	CSVForm
+	source   runeSource
+	file     string // for errors
+	position int64  // of the next character
+	records  int64
+	lines    int64 // that have ended
+	line     int64 // of the last record
 	// afterReturn says that the last record ended at a carriage return, whose
 	// line feed is still to be read.
 	afterReturn bool
+	returned    bool // the last character was a carriage return
 }
 
 // CSVError is the error for a CSV file whose quotes are wrong.
@@ -45,19 +55,23 @@ func malformedCSV(code, message string) error {
 
 type runeSource interface{ ReadRune() (rune, int, error) }
 
-func newCSVReader(source io.Reader, file string, delimiter rune) *csvReader {
-	return &csvReader{
-		source:           decodeText(source),
-		file:             file,
-		delimiter:        delimiter,
-		backslashEscapes: legacyCSVQuoteEscapingEnabled(),
-	}
+func newCSVReader(source io.Reader, file string, delimiter rune) *CSVReader {
+	return NewCSVReader(source, file, CSVForm{Delimiter: delimiter, Quote: '"', BackslashEscapes: legacyCSVQuoteEscapingEnabled()})
 }
 
-// read returns the fields of the next line that is not empty, nil for a missing
+// NewCSVReader reads a file, which has this name in errors.
+func NewCSVReader(source io.Reader, file string, form CSVForm) *CSVReader {
+	return &CSVReader{CSVForm: form, source: decodeText(source), file: file}
+}
+
+// Line returns the line where the last record begins, from 1.
+func (r *CSVReader) Line() int64 { return r.line }
+
+// Read returns the fields of the next line that is not empty, nil for a missing
 // value, or io.EOF.
-func (r *csvReader) read() ([]any, error) {
+func (r *CSVReader) Read() ([]any, error) {
 	for {
+		r.line = r.lines + 1
 		fields, err := r.readLine()
 		if err != nil {
 			return nil, err
@@ -69,7 +83,7 @@ func (r *csvReader) read() ([]any, error) {
 	}
 }
 
-func (r *csvReader) readLine() ([]any, error) {
+func (r *CSVReader) readLine() ([]any, error) {
 	var fields []any
 	for {
 		c, err := r.next()
@@ -84,7 +98,7 @@ func (r *csvReader) readLine() ([]any, error) {
 		}
 		r.afterReturn = false
 		var field any
-		if c == '"' && c != r.delimiter && err == nil {
+		if c == r.Quote && c != r.Delimiter && err == nil {
 			field, c, err = r.readQuoted()
 		} else if !r.endsField(c, err) {
 			field, c, err = r.readUnquoted(c)
@@ -92,7 +106,7 @@ func (r *csvReader) readLine() ([]any, error) {
 		if err != nil && err != io.EOF {
 			return nil, err
 		}
-		if c == r.delimiter && err == nil {
+		if c == r.Delimiter && err == nil {
 			fields = append(fields, field)
 			continue
 		}
@@ -104,18 +118,22 @@ func (r *csvReader) readLine() ([]any, error) {
 	}
 }
 
-func (r *csvReader) next() (rune, error) {
+func (r *CSVReader) next() (rune, error) {
 	c, _, err := r.source.ReadRune()
 	r.position++
+	if c == '\n' && !r.returned || c == '\r' {
+		r.lines++
+	}
+	r.returned = c == '\r'
 	return c, err
 }
 
-func (r *csvReader) endsField(c rune, err error) bool {
-	return err != nil || c == r.delimiter || c == '\n' || c == '\r'
+func (r *CSVReader) endsField(c rune, err error) bool {
+	return err != nil || c == r.Delimiter || c == '\n' || c == '\r'
 }
 
 // readUnquoted returns the field that starts with c and what follows it.
-func (r *csvReader) readUnquoted(c rune) (string, rune, error) {
+func (r *CSVReader) readUnquoted(c rune) (string, rune, error) {
 	var text strings.Builder
 	var err error
 	for !r.endsField(c, err) {
@@ -128,7 +146,7 @@ func (r *csvReader) readUnquoted(c rune) (string, rune, error) {
 }
 
 // readQuoted returns the field after an opening quote and what follows it.
-func (r *csvReader) readQuoted() (string, rune, error) {
+func (r *CSVReader) readQuoted() (string, rune, error) {
 	var text strings.Builder
 	c, err := r.next()
 	for {
@@ -138,19 +156,22 @@ func (r *csvReader) readQuoted() (string, rune, error) {
 		if err != nil {
 			return "", 0, err
 		}
+		if r.OneLine && (c == '\n' || c == '\r') {
+			return "", 0, malformedCSV("22NAD", fmt.Sprintf("A field in quotes has more than one line at position %d in '%s'.", r.position, r.file))
+		}
 		following, followingErr := rune(0), error(nil)
 		switch {
-		case c == '"':
-			if following, followingErr = r.next(); following != '"' || followingErr != nil {
+		case c == r.Quote:
+			if following, followingErr = r.next(); following != r.Quote || followingErr != nil {
 				if r.endsField(following, followingErr) {
 					return text.String(), following, followingErr
 				}
-				return "", 0, malformedCSV("22NAC", fmt.Sprintf("Characters after an ending quote in a CSV field are not supported. See '%s' at position %d. This is read as `%s\"%c`.",
-					r.file, r.position, text.String(), following))
+				return "", 0, malformedCSV("22NAC", fmt.Sprintf("Characters after an ending quote in a CSV field are not supported. See '%s' at position %d. This is read as `%s%c%c`.",
+					r.file, r.position, text.String(), r.Quote, following))
 			}
 			following, followingErr = r.next()
-		case c == '\\' && r.backslashEscapes:
-			if following, followingErr = r.next(); followingErr == nil && (following == '"' || following == '\\') {
+		case c == '\\' && r.BackslashEscapes:
+			if following, followingErr = r.next(); followingErr == nil && (following == r.Quote || following == '\\') {
 				c = following
 				following, followingErr = r.next()
 			} else if followingErr == io.EOF {

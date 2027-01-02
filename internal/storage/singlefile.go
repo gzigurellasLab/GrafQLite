@@ -873,6 +873,25 @@ func (s *SingleFileStore) checkpointLocked() error {
 	return s.installLocked(s.content().encode(s.flags()))
 }
 
+// Load makes g the graph of an empty database. This takes less time than to
+// commit its nodes and relationships. Nobody may change g later.
+func (s *SingleFileStore) Load(g *graph.Graph) error {
+	s.checkpointing.Lock()
+	defer s.checkpointing.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.g.NodeCount() != 0 || len(s.changeBatches) != 0 || s.replication.marked {
+		return errors.New("storage: only an empty database can load a graph")
+	}
+	content := s.content()
+	content.graph, content.lsn = g, s.lsn+1
+	if err := s.installLocked(content.encode(s.flags())); err != nil {
+		return err
+	}
+	s.g, s.lsn = content.graph, content.lsn
+	return nil
+}
+
 func (s *SingleFileStore) flags() uint32 {
 	if s.replication.marked {
 		return replicatedFlag

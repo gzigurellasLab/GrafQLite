@@ -1,0 +1,352 @@
+// Package bulkimport makes a database from CSV files, as the command
+// neo4j-admin database import does.
+package bulkimport
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+)
+
+// Source has files that are read as if they were one. The header is the first
+// line of the first file.
+type Source struct {
+	Names []string // labels for all nodes, or the type of relationships without one
+	Files []string
+}
+
+// Options are those of neo4j-admin.
+type Options struct {
+	Nodes, Relationships []Source
+
+	Delimiter, ArrayDelimiter, VectorDelimiter, Quote rune
+
+	IDType               string // string, integer, or actual
+	LegacyQuoting        bool   // \" and \\ inside quotes stand for " and \
+	MultilineFields      bool
+	TrimStrings          bool
+	IgnoreEmptyStrings   bool
+	IgnoreExtraColumns   bool
+	SkipRepeatedHeaders  bool // in files after the first one
+	OverwriteDestination bool
+}
+
+// DefaultOptions returns the options without files.
+func DefaultOptions() Options {
+	return Options{Delimiter: ',', ArrayDelimiter: ';', VectorDelimiter: ';', Quote: '"', IDType: "string"}
+}
+
+func (o *Options) form() cypher.CSVForm {
+	return cypher.CSVForm{Delimiter: o.Delimiter, Quote: o.Quote, BackslashEscapes: o.LegacyQuoting, OneLine: !o.MultilineFields}
+}
+
+func (o *Options) check() error {
+	switch {
+	case len(o.Nodes) == 0:
+		return errors.New("there are no files with nodes")
+	case o.Delimiter == o.Quote || o.Delimiter == o.ArrayDelimiter:
+		return errors.New("the delimiter must be another character than the quote and the delimiter of arrays")
+	case o.IDType != "string" && o.IDType != "integer" && o.IDType != "actual":
+		return fmt.Errorf("%q is not a type for ids, which are string, integer, or actual", o.IDType)
+	}
+	for _, source := range o.Relationships {
+		if len(source.Names) > 1 {
+			return fmt.Errorf("a relationship has one type, not %s", strings.Join(source.Names, ":"))
+		}
+	}
+	return nil
+}
+
+// Counts says what an import has made.
+type Counts struct{ Nodes, Relationships, Properties int64 }
+
+// Full makes a database from files. After an error there is none.
+func Full(path string, options Options) (Counts, error) {
+	if err := options.check(); err != nil {
+		return Counts{}, err
+	}
+	if !strings.HasSuffix(path, ".gqlite") {
+		return Counts{}, fmt.Errorf("the name of the database must end with .gqlite, not %q", path)
+	}
+	i := &importer{Options: options, graph: graph.New(), nodes: map[nodeID]uint64{}, groups: map[string]bool{}}
+	err := db.Create(path, options.OverwriteDestination, func(target *db.DB) error {
+		if err := i.run(); err != nil {
+			return err
+		}
+		return target.Load(i.graph)
+	})
+	if err != nil {
+		return Counts{}, err
+	}
+	return i.counts, nil
+}
+
+// nodeID is the id of a node in the files.
+type nodeID struct{ group, id string }
+
+func (n nodeID) String() string {
+	if n.group == "" {
+		return strconv.Quote(n.id)
+	}
+	return strconv.Quote(n.id) + " of the group " + n.group
+}
+
+type importer struct {
+	Options
+	graph  *graph.Graph
+	nodes  map[nodeID]uint64
+	groups map[string]bool // of these ids
+	counts Counts
+}
+
+func (i *importer) run() error {
+	for _, source := range i.Nodes {
+		if err := i.read(source, true, i.addNode); err != nil {
+			return err
+		}
+	}
+	for _, source := range i.Relationships {
+		if err := i.read(source, false, i.addRelationship); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// record is a line of a file, with its place for errors.
+type record struct {
+	source  Source
+	columns []column
+	fields  []any
+}
+
+// field returns the text of a column, if it has one.
+func (r record) field(i int) (string, bool) {
+	if i >= len(r.fields) {
+		return "", false
+	}
+	text, present := r.fields[i].(string)
+	return text, present
+}
+
+func (i *importer) read(source Source, nodes bool, add func(record) error) error {
+	var columns []column
+	var header []any
+	for _, path := range source.Files {
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		reader := cypher.NewCSVReader(file, path, i.form())
+		for first := true; err == nil; first = false {
+			var fields []any
+			if fields, err = reader.Read(); err != nil {
+				break
+			}
+			switch {
+			case columns == nil:
+				header = fields
+				if columns, err = i.parseHeader(path, fields, nodes); err == nil {
+					err = i.checkGroups(path, columns)
+				}
+				continue
+			case first && i.SkipRepeatedHeaders && sameFields(header, fields):
+				continue
+			case len(fields) > len(columns) && !i.IgnoreExtraColumns:
+				err = fmt.Errorf("the line has %d fields, but the header has %d", len(fields), len(columns))
+			default:
+				err = add(record{source, columns, i.clean(fields)})
+			}
+			if err != nil {
+				err = fmt.Errorf("%s, line %d: %w", path, reader.Line(), err)
+			}
+		}
+		_ = file.Close()
+		if !errors.Is(err, io.EOF) {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkGroups remembers the groups of nodes, and finds those of relationships
+// that no nodes have.
+func (i *importer) checkGroups(path string, columns []column) error {
+	for _, c := range columns {
+		switch c.kind {
+		case idColumn:
+			i.groups[c.group] = true
+		case startColumn, endColumn:
+			if i.groups[c.group] {
+				continue
+			}
+			if c.group == "" {
+				return headerError(path, "%q has no group, but all ids of nodes have one", c.text)
+			}
+			return headerError(path, "%q has a group without nodes", c.text)
+		}
+	}
+	return nil
+}
+
+func sameFields(a, b []any) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// clean trims fields and removes those without text, if the options say so.
+func (i *importer) clean(fields []any) []any {
+	if !i.TrimStrings && !i.IgnoreEmptyStrings {
+		return fields
+	}
+	for n, field := range fields {
+		text, present := field.(string)
+		if !present {
+			continue
+		}
+		if i.TrimStrings {
+			text = strings.TrimSpace(text)
+			fields[n] = text
+		}
+		if text == "" && i.IgnoreEmptyStrings {
+			fields[n] = nil
+		}
+	}
+	return fields
+}
+
+func (i *importer) addNode(r record) error {
+	properties, err := i.properties(r)
+	if err != nil {
+		return err
+	}
+	id, known, err := i.id(r, idColumn)
+	if err != nil {
+		return err
+	}
+	if _, repeated := i.nodes[id]; known && repeated {
+		return fmt.Errorf("another node has the id %v", id)
+	}
+	labels := append([]string(nil), r.source.Names...)
+	for n, c := range r.columns {
+		if text, present := r.field(n); present && c.kind == labelColumn {
+			labels = append(labels, strings.Split(text, string(i.ArrayDelimiter))...)
+		}
+	}
+	number, err := i.createNode(id, known, labels, properties)
+	if err != nil {
+		return err
+	}
+	if known {
+		i.nodes[id] = number
+	}
+	i.counts.Nodes++
+	return nil
+}
+
+func (i *importer) createNode(id nodeID, known bool, labels []string, properties graph.Properties) (uint64, error) {
+	for _, label := range labels {
+		if label == "" {
+			return 0, errors.New("a label has no name")
+		}
+	}
+	if i.IDType != "actual" || !known {
+		return i.graph.AddNode(labels, properties)
+	}
+	number, err := strconv.ParseUint(id.id, 10, 63)
+	if err != nil {
+		return 0, fmt.Errorf("%v cannot be the number of a node", id)
+	}
+	return number, i.graph.AdoptNode(number, labels, properties)
+}
+
+func (i *importer) addRelationship(r record) error {
+	properties, err := i.properties(r)
+	if err != nil {
+		return err
+	}
+	kind := strings.Join(r.source.Names, "")
+	for n, c := range r.columns {
+		if text, _ := r.field(n); c.kind == typeColumn && text != "" {
+			kind = text
+		}
+	}
+	if kind == "" {
+		return errors.New("the relationship has no type")
+	}
+	var ends [2]uint64
+	for n, end := range []columnKind{startColumn, endColumn} {
+		id, known, err := i.id(r, end)
+		if err != nil {
+			return err
+		}
+		if !known {
+			return fmt.Errorf("the relationship has no %s", [2]string{":START_ID", ":END_ID"}[n])
+		}
+		if ends[n], known = i.nodes[id]; !known {
+			return fmt.Errorf("no node has the id %v", id)
+		}
+	}
+	if _, err := i.graph.AddRel(kind, ends[0], ends[1], properties); err != nil {
+		return err
+	}
+	i.counts.Relationships++
+	return nil
+}
+
+// id returns the id of a node. Several columns make one id together.
+func (i *importer) id(r record, kind columnKind) (nodeID, bool, error) {
+	var id nodeID
+	known := false
+	for n, c := range r.columns {
+		if c.kind != kind {
+			continue
+		}
+		text, present := r.field(n)
+		if !present {
+			continue
+		}
+		if i.IDType != "string" {
+			number, err := parseInteger(text)
+			if err != nil {
+				return id, false, err
+			}
+			text = strconv.FormatInt(number, 10)
+		}
+		id.group, id.id, known = c.group, id.id+text, true
+	}
+	return id, known, nil
+}
+
+func (i *importer) properties(r record) (graph.Properties, error) {
+	properties := graph.Properties{}
+	for n, c := range r.columns {
+		text, present := r.field(n)
+		if c.value == nil || !present || text == "" && !c.isText {
+			continue
+		}
+		value, err := c.value(text)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %s", c.text, strings.TrimPrefix(err.Error(), "cypher: "))
+		}
+		if value != nil {
+			properties[c.name] = value
+			i.counts.Properties++
+		}
+	}
+	return properties, nil
+}

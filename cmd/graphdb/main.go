@@ -9,6 +9,7 @@
 //	gql backup <source.db|source.gqlite> <dest.db|dest.gqlite|dest.gqlb> create a checkpointed backup copy
 //	gql restore <backup.gqlb|backup.gqlite> <file.db|file.gqlite> restore and validate a backup
 //	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite> convert storage format
+//	gql import full <file.gqlite> --nodes=... make a database from CSV files
 //	gql mcp   <file.db>              serve the MCP protocol over stdio
 //	gql serve-root <directory>       serve a named-database catalog over Bolt
 package main
@@ -110,6 +111,7 @@ var commands = map[string]func(args []string){
 	"backup":           cmdBackup,
 	"restore":          cmdRestore,
 	"convert":          cmdConvert,
+	"import":           cmdImport,
 	"mcp":              cmdMCP,
 	"memory-mcp":       cmdMemoryMCP,
 	"serve":            cmdServe,
@@ -144,6 +146,13 @@ const usageText = `usage:
 	gql backup --from <bolt://server:port> --to-path <directory> [--user USER --password PASS] [<database>...]
 	gql restore <backup.gqlb|backup.gqlite> <file.db|file.gqlite>
 	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite>
+	gql import full <file.gqlite> [--nodes [LABEL[:LABEL]...=]FILE[,FILE]...]...
+	                [--relationships [TYPE=]FILE[,FILE]...]...
+	                [--delimiter CHAR] [--array-delimiter CHAR] [--vector-delimiter CHAR]
+	                [--quote CHAR] [--id-type string|integer|actual] [--trim-strings]
+	                [--ignore-empty-strings] [--ignore-extra-columns] [--legacy-style-quoting]
+	                [--multiline-fields] [--auto-skip-subsequent-headers] [--overwrite-destination]
+	                         make a database from CSV files
 	gql mcp   <file.db>
 	gql memory-mcp             serve curated GrafQLite memory tools over Bolt (env-configured)
 	gql serve <file.db> [--listen ADDR] [--port N | -p N] [--user USER --password PASS]

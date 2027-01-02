@@ -421,7 +421,9 @@ func TestCommandsAreDocumented(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := slices.Collect(maps.Keys(commands))
-	for _, flag := range append(slices.Collect(maps.Keys(new(serveOptions).flags())), "--expand-commands", "--web", "--params", "--params-file", "--from", "--to-path") {
+	for _, flag := range append(slices.Collect(maps.Keys(new(serveOptions).flags())), "--expand-commands", "--web", "--params", "--params-file", "--from", "--to-path",
+		"--nodes", "--relationships", "--delimiter", "--array-delimiter", "--vector-delimiter", "--quote", "--id-type", "--trim-strings", "--ignore-empty-strings",
+		"--ignore-extra-columns", "--legacy-style-quoting", "--multiline-fields", "--auto-skip-subsequent-headers", "--overwrite-destination") {
 		names = append(names, flag)
 		if !regexp.MustCompile(`[ \[]` + flag + `[ \]]`).MatchString(usageText) {
 			t.Errorf("the usage has no %s", flag)

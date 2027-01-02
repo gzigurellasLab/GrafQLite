@@ -15,6 +15,7 @@ complete usage text.
 | `gql backup PATH DEST` | Create a validated native copy or `.gqlb` archive |
 | `gql restore SOURCE DEST` | Restore a native file or `.gqlb` archive |
 | `gql convert SOURCE DEST` | Copy between directory-backed and `.gqlite` formats |
+| `gql import full PATH` | Make a `.gqlite` database from [CSV files](#importing-csv-files) |
 | `gql serve PATH` | Serve the database over Bolt |
 | `gql serve-root DIRECTORY` | Serve a catalog of named databases over Bolt |
 | `gql unbind-system-db DIRECTORY` | Take the catalogs of a stopped server out of a [lost cluster](#a-cluster-that-has-lost-servers) |
@@ -79,6 +80,80 @@ In parameters, `1` is an `INTEGER`, and `1.0` and `1e3` are a `FLOAT`. Use
 
 Use a driver, Bolt, or MCP when you need a longer session or transaction
 workflow.
+
+## Importing CSV files
+
+`gql import full` makes a new database from CSV files. It is for the first load
+of much data, where it is faster than `LOAD CSV`. The files and the options are
+those of `neo4j-admin database import full`.
+
+```sh
+gql import full ./films.gqlite \
+  --nodes=Movie=movies.csv \
+  --nodes=Person=people-header.csv,people-1.csv,people-2.csv \
+  --relationships=ACTED_IN=roles.csv
+```
+
+The first line of the first file of each option is the header. It names the
+columns:
+
+```text
+movieId:ID(Movie),title,year:int,genres:string[],:LABEL
+tt0133093,The Matrix,1999,Action;Sci-Fi,Classic
+
+:START_ID(Person),role,:END_ID(Movie)
+keanu,Neo,tt0133093
+```
+
+| Column | Meaning |
+| --- | --- |
+| `name`, `name:type` | a property; the type is `string` unless given |
+| `:ID`, `name:ID` | the id of the node for the relationships, which the node keeps as the property `name`; several such columns make one id together |
+| `:LABEL` | more labels for the node, with `;` between them |
+| `:START_ID`, `:END_ID` | the ids of the two nodes of a relationship |
+| `:TYPE` | the type of the relationship, in place of the one of the option |
+| `:IGNORE`, or an empty one | nothing |
+
+An id is unique in its group, such as `:ID(Movie)`. `name:ID{id-type:int}` keeps
+the property as an `INTEGER`.
+
+The types are `string`, `char`, `int`, `long`, `short`, `byte`, `float`, `double`,
+`boolean`, `date`, `localtime`, `time`, `localdatetime`, `datetime`, `duration`,
+`point`, and `vector`, and all but the last one also as a list, such as `int[]`. Three
+types can have options in the header:
+
+| Header | Meaning |
+| --- | --- |
+| `at:datetime{timezone:Europe/Rome}` | the time zone of values without one, also for `time` |
+| `"place:point{crs:WGS-84}"` | what the values leave out, such as `{x: 12.5, y: 41.9}` |
+| `"v:vector{coordinateType:float,dimensions:3}"` | needed; the types are `byte`, `short`, `int`, `long`, `float`, and `double` |
+
+A field without text gives no property, and `""` gives an empty text.
+
+| Option | Meaning |
+| --- | --- |
+| `--nodes [LABEL[:LABEL]...=]FILE[,FILE]...` | files with nodes, and labels for all of them; can be repeated |
+| `--relationships [TYPE=]FILE[,FILE]...` | files with relationships, and their type; can be repeated |
+| `--delimiter CHAR` | the character between fields, `,` unless given |
+| `--array-delimiter CHAR` | the character between the parts of a list, `;` unless given |
+| `--vector-delimiter CHAR` | the character between the coordinates of a vector, `;` unless given |
+| `--quote CHAR` | the character around a field, `"` unless given |
+| `--id-type TYPE` | `string`, `integer`, or `actual`, which makes the ids the internal numbers of the nodes; `string` unless given |
+| `--trim-strings` | remove spaces around fields |
+| `--ignore-empty-strings` | `""` gives no property |
+| `--ignore-extra-columns` | accept lines with more fields than the header |
+| `--legacy-style-quoting` | `\"` inside quotes stands for `"` |
+| `--multiline-fields` | accept fields in quotes with more than one line |
+| `--auto-skip-subsequent-headers` | leave out the header if a later file repeats it |
+| `--overwrite-destination` | replace the database, which nobody may use at that time |
+
+A character can also be `TAB`, `\t`, `\` with its decimal number, or `U+` with its
+hexadecimal number. Options of Neo4j about threads, memory, and the format of the
+files have no effect.
+
+The first mistake in a file ends the import, and the error has the line. The
+database is there only once all of it is written. The import needs memory for
+the whole database.
 
 ## Options of serve and serve-root
 
