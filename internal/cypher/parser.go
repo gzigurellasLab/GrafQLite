@@ -52,12 +52,13 @@ type parser struct {
 	conditions              *[]conditionRead             // the parts of a WHERE, if not nil
 	exhaustive              map[int][]string             // by position, see parseWhereOfShortestPath
 	deprecatedByType        bool
-	expressions             *[]expressionRead // see readExpression
-	afterUse                int               // the position after the first token of a graph, which has no map projection
-	clauseStarts            map[*Clause]int   // the token at which each starts, see locateClause
-	following               mayFollow         // see follow
-	commaPos                int               // where a list could have gone on
-	allowMultiPathSelectors bool              // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
+	expressions             *[]expressionRead  // see readExpression
+	afterUse                int                // the position after the first token of a graph, which has no map projection
+	swappedUses             map[int]swappedUse // by position, see putUseFirst
+	clauseStarts            map[*Clause]int    // the token at which each starts, see locateClause
+	following               mayFollow          // see follow
+	commaPos                int                // where a list could have gone on
+	allowMultiPathSelectors bool               // explicit GrafQLite extension; Neo4j-compatible parsing leaves it disabled
 }
 
 // Parse parses a single Cypher statement.
@@ -102,7 +103,7 @@ func readTokens(src string, toks []token, expressions *[]expressionRead) (*Query
 }
 
 func newParser(src string, toks []token) *parser {
-	return &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, repeated: map[int]repeatedRelationship{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}, unmatchable: map[int]LabelExpr{}, variables: map[int]string{}, optionals: map[int]deprecatedUse{}, exhaustive: map[int][]string{}}
+	return &parser{toks: toks, src: src, commaPos: -1, wholeQuery: true, matches: map[int]matchRead{}, unbounded: map[int][]token{}, repeated: map[int]repeatedRelationship{}, deprecations: map[int]deprecatedUse{}, searches: map[int]searchRead{}, dynamicReads: map[int]dynamicRead{}, unmatchable: map[int]LabelExpr{}, variables: map[int]string{}, optionals: map[int]deprecatedUse{}, exhaustive: map[int][]string{}, swappedUses: map[int]swappedUse{}}
 }
 
 func readClauses(src string, toks []token, expressions *[]expressionRead, clauses map[*Clause]int) (*Query, error) {

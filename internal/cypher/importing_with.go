@@ -73,3 +73,14 @@ func checkImportingWith(clauses []Clause) error {
 	}
 	return nil
 }
+
+// onlyImports reports whether a WITH just names variables.
+func onlyImports(p Projection) bool {
+	if p.Distinct || p.Order != nil || p.Where != nil || p.Skip != nil || p.Limit != nil {
+		return false
+	}
+	return !slices.ContainsFunc(p.Items, func(item ReturnItem) bool {
+		variable, ok := item.Expr.(VarExpr)
+		return !ok || item.Alias != "" && item.Alias != variable.Name
+	})
+}
