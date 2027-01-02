@@ -70,7 +70,9 @@ func optionalMatchRows(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern, wh
 			return nil, err
 		}
 		if !handled {
-			frames, err = matchPattern(g, ctx, []row{input}, pat)
+			frames, err = matchWithConditions(g, ctx, []row{input}, pat, nil, where, func(rows []row) ([]matchFrame, error) {
+				return matchPattern(g, ctx, rows, pat)
+			})
 		}
 		if err != nil {
 			return nil, err
@@ -272,6 +274,7 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 		}
 	}
 	defer func() { ctx.early = nil }()
+	c.Patterns = patternsInOrder(c.Patterns, c.Where)
 	for patternIndex, pat := range c.Patterns {
 		ctx.early = nil
 		if pat.PathSelector == "" && pat.Quantified == nil && pat.Prefix == nil {
@@ -322,7 +325,9 @@ func execMatch(g *graph.Graph, rows []row, c MatchClause, p Params) ([]row, erro
 				}
 				independentStaticNodeScan = handled
 				if !handled && matchErr == nil {
-					frames, matchErr = matchPattern(g, ctx, rows, pat)
+					frames, matchErr = matchWithConditions(g, ctx, rows, pat, c.Patterns[patternIndex+1:], c.Where, func(rows []row) ([]matchFrame, error) {
+						return matchPattern(g, ctx, rows, pat)
+					})
 				}
 			}
 			if matchErr == nil && !independentStaticNodeScan && patternIndex < len(c.Patterns)-1 {
@@ -1069,9 +1074,10 @@ func patternsAreIndependent(patterns []Pattern) bool {
 
 func optionalMatchPatternsRows(g *graph.Graph, ctx *EvalCtx, inputs []row, patterns []Pattern, where Expr, repeatable bool, hits *[]MatchPatternHits) ([]row, error) {
 	var out []row
+	patterns = patternsInOrder(patterns, where)
 	for _, input := range inputs {
 		frames := []matchFrame{{r: cloneRow(input)}}
-		for _, pattern := range patterns {
+		for patternIndex, pattern := range patterns {
 			measurement := MatchPatternHits{}
 			var hitsBefore int64
 			if hits != nil {
@@ -1087,7 +1093,9 @@ func optionalMatchPatternsRows(g *graph.Graph, ctx *EvalCtx, inputs []row, patte
 			ctx.acyclic = pattern.PathMode == "ACYCLIC"
 			previousOptionalExpandProfile := ctx.optionalExpandAdjacencyProfile
 			ctx.optionalExpandAdjacencyProfile = hits != nil && optionalExpandAdjacencyProfileApplicable(framesToRows(frames), pattern)
-			matched, err := matchPattern(g, ctx, framesToRows(frames), pattern)
+			matched, err := matchWithConditions(g, ctx, framesToRows(frames), pattern, patterns[patternIndex+1:], where, func(rows []row) ([]matchFrame, error) {
+				return matchPattern(g, ctx, rows, pattern)
+			})
 			ctx.optionalExpandAdjacencyProfile = previousOptionalExpandProfile
 			if err != nil {
 				ctx.matchPatternHits = nil
