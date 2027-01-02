@@ -146,12 +146,17 @@ A field without text gives no property, and `""` gives an empty text.
 | `--multiline-fields` | accept fields in quotes with more than one line |
 | `--auto-skip-subsequent-headers` | leave out the header if a later file repeats it |
 | `--overwrite-destination` | replace the database, which nobody may use at that time |
+| `--skip-duplicate-nodes` | leave out a node if another one before it has its id |
+| `--skip-bad-relationships` | leave out a relationship whose type, id, or node is missing |
+| `--bad-tolerance N` | end the import after more than `N` of these entries; -1, the default, allows all |
+| `--report-file FILE` | the file with a line of JSON for each of them, `import.report` unless given |
+| `--skip-bad-entries-logging` | do not write this file |
 
 A character can also be `TAB`, `\t`, `\` with its decimal number, or `U+` with its
 hexadecimal number. Options of Neo4j about threads, memory, and the format of the
 files have no effect.
 
-The first mistake in a file ends the import, and the error has the line. The
+Any other mistake in a file ends the import, and the error has the line. The
 database is there only once all of it is written. The import needs memory for
 the whole database.
 

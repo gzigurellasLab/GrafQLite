@@ -36,11 +36,17 @@ type Options struct {
 	IgnoreExtraColumns   bool
 	SkipRepeatedHeaders  bool // in files after the first one
 	OverwriteDestination bool
+
+	SkipDuplicateNodes   bool   // after the first node with an id
+	SkipBadRelationships bool   // without one of their nodes or a type
+	BadTolerance         int64  // how many of them are not an error, or -1
+	ReportFile           string // gets a line for each of them
+	SkipReport           bool
 }
 
 // DefaultOptions returns the options without files.
 func DefaultOptions() Options {
-	return Options{Delimiter: ',', ArrayDelimiter: ';', VectorDelimiter: ';', Quote: '"', IDType: "string"}
+	return Options{Delimiter: ',', ArrayDelimiter: ';', VectorDelimiter: ';', Quote: '"', IDType: "string", BadTolerance: -1, ReportFile: "import.report"}
 }
 
 func (o *Options) form() cypher.CSVForm {
@@ -65,7 +71,7 @@ func (o *Options) check() error {
 }
 
 // Counts says what an import has made.
-type Counts struct{ Nodes, Relationships, Properties int64 }
+type Counts struct{ Nodes, Relationships, Properties, Skipped int64 }
 
 // Full makes a database from files. After an error there is none.
 func Full(path string, options Options) (Counts, error) {
@@ -82,7 +88,7 @@ func Full(path string, options Options) (Counts, error) {
 		}
 		return target.Load(i.graph)
 	})
-	if err != nil {
+	if err = errors.Join(err, i.closeReport()); err != nil {
 		return Counts{}, err
 	}
 	return i.counts, nil
@@ -104,6 +110,7 @@ type importer struct {
 	nodes  map[nodeID]uint64
 	groups map[string]bool // of these ids
 	counts Counts
+	report *os.File // nil before the first bad entry
 }
 
 func (i *importer) run() error {
@@ -162,9 +169,11 @@ func (i *importer) read(source Source, nodes bool, add func(record) error) error
 			case len(fields) > len(columns) && !i.IgnoreExtraColumns:
 				err = fmt.Errorf("the line has %d fields, but the header has %d", len(fields), len(columns))
 			default:
-				err = add(record{source, columns, i.clean(fields)})
+				if err = add(record{source, columns, i.clean(fields)}); err != nil {
+					err = i.skip(path, reader.Line(), err)
+				}
 			}
-			if err != nil {
+			if err != nil && !errors.As(err, new(*tooManyError)) {
 				err = fmt.Errorf("%s, line %d: %w", path, reader.Line(), err)
 			}
 		}
@@ -230,7 +239,7 @@ func (i *importer) clean(fields []any) []any {
 }
 
 func (i *importer) addNode(r record) error {
-	properties, err := i.properties(r)
+	properties, count, err := i.properties(r)
 	if err != nil {
 		return err
 	}
@@ -239,7 +248,7 @@ func (i *importer) addNode(r record) error {
 		return err
 	}
 	if _, repeated := i.nodes[id]; known && repeated {
-		return fmt.Errorf("another node has the id %v", id)
+		return &badNode{id}
 	}
 	labels := append([]string(nil), r.source.Names...)
 	for n, c := range r.columns {
@@ -255,6 +264,7 @@ func (i *importer) addNode(r record) error {
 		i.nodes[id] = number
 	}
 	i.counts.Nodes++
+	i.counts.Properties += count
 	return nil
 }
 
@@ -275,7 +285,7 @@ func (i *importer) createNode(id nodeID, known bool, labels []string, properties
 }
 
 func (i *importer) addRelationship(r record) error {
-	properties, err := i.properties(r)
+	properties, count, err := i.properties(r)
 	if err != nil {
 		return err
 	}
@@ -285,26 +295,38 @@ func (i *importer) addRelationship(r record) error {
 			kind = text
 		}
 	}
-	if kind == "" {
-		return errors.New("the relationship has no type")
-	}
-	var ends [2]uint64
+	var ids [2]nodeID
+	var given [2]bool
 	for n, end := range []columnKind{startColumn, endColumn} {
-		id, known, err := i.id(r, end)
-		if err != nil {
+		if ids[n], given[n], err = i.id(r, end); err != nil {
 			return err
 		}
-		if !known {
-			return fmt.Errorf("the relationship has no %s", [2]string{":START_ID", ":END_ID"}[n])
-		}
+	}
+	bad := &badRelationship{kind: kind, ids: ids, given: given}
+	switch {
+	case kind == "":
+		bad.missing = "type"
+	case !given[0]:
+		bad.missing = ":START_ID"
+	case !given[1]:
+		bad.missing = ":END_ID"
+	}
+	if bad.missing != "" {
+		return bad
+	}
+	var ends [2]uint64
+	for n, id := range ids {
+		var known bool
 		if ends[n], known = i.nodes[id]; !known {
-			return fmt.Errorf("no node has the id %v", id)
+			bad.unknown = &id
+			return bad
 		}
 	}
 	if _, err := i.graph.AddRel(kind, ends[0], ends[1], properties); err != nil {
 		return err
 	}
 	i.counts.Relationships++
+	i.counts.Properties += count
 	return nil
 }
 
@@ -332,7 +354,7 @@ func (i *importer) id(r record, kind columnKind) (nodeID, bool, error) {
 	return id, known, nil
 }
 
-func (i *importer) properties(r record) (graph.Properties, error) {
+func (i *importer) properties(r record) (_ graph.Properties, count int64, _ error) {
 	properties := graph.Properties{}
 	for n, c := range r.columns {
 		text, present := r.field(n)
@@ -341,12 +363,12 @@ func (i *importer) properties(r record) (graph.Properties, error) {
 		}
 		value, err := c.value(text)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %s", c.text, strings.TrimPrefix(err.Error(), "cypher: "))
+			return nil, 0, fmt.Errorf("%s: %s", c.text, strings.TrimPrefix(err.Error(), "cypher: "))
 		}
 		if value != nil {
 			properties[c.name] = value
-			i.counts.Properties++
+			count++
 		}
 	}
-	return properties, nil
+	return properties, count, nil
 }

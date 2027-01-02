@@ -363,3 +363,54 @@ func TestOverwriteDestination(t *testing.T) {
 		t.Errorf("after the import: %v", got)
 	}
 }
+
+func TestSkipBadEntries(t *testing.T) {
+	report := filepath.Join(t.TempDir(), "report")
+	bad := newTestImport(t).
+		nodes("N", "id:ID,v\n1,a\n2,b\n1,c\n").
+		relationships("R", ":START_ID,:END_ID,:TYPE\n1,2,\n1,9,\n8,9,\n,1,\n1,,S\n")
+	bad.options.ReportFile = report
+	bad.wantError(`another node has the id "1"`)
+	bad.options.SkipDuplicateNodes = true
+	bad.wantError(`no node has the id "9"`)
+	bad.options.SkipBadRelationships = true
+	bad.want(`0 :N id="1" v="a"`, `1 :N id="2" v="b"`, "0-R-1")
+	counts, err := Full(filepath.Join(t.TempDir(), "again.gqlite"), bad.options)
+	if want := (Counts{Nodes: 2, Relationships: 1, Properties: 4, Skipped: 5}); err != nil || counts != want {
+		t.Errorf("counts %+v, %v, want %+v", counts, err, want)
+	}
+	text, err := os.ReadFile(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes, relationships := bad.options.Nodes[0].Files[0], bad.options.Relationships[0].Files[0]
+	want := strings.NewReplacer("NODES", nodes, "RELATIONSHIPS", relationships).Replace(
+		`{"problem":"DuplicateNode","message":"NODES, line 4: another node has the id \"1\"","source":"NODES","line":4,"node":{"id":"1","group":null}}
+{"problem":"BadRelationship","message":"RELATIONSHIPS, line 3: no node has the id \"9\"","source":"RELATIONSHIPS","line":3,"relationship":{"type":"R","source":{"id":"1","group":null},"target":{"id":"9","group":null},"invalid":"9"}}
+{"problem":"BadRelationship","message":"RELATIONSHIPS, line 4: no node has the id \"8\"","source":"RELATIONSHIPS","line":4,"relationship":{"type":"R","source":{"id":"8","group":null},"target":{"id":"9","group":null},"invalid":"8"}}
+{"problem":"BadRelationship","message":"RELATIONSHIPS, line 5: the relationship has no :START_ID","source":"RELATIONSHIPS","line":5,"relationship":{"type":"R","source":{"id":null,"group":null},"target":{"id":"1","group":null},"missing":true}}
+{"problem":"BadRelationship","message":"RELATIONSHIPS, line 6: the relationship has no :END_ID","source":"RELATIONSHIPS","line":6,"relationship":{"type":"S","source":{"id":"1","group":null},"target":{"id":null,"group":null},"missing":true}}
+`)
+	if string(text) != want {
+		t.Errorf("the report is\n%s\nwant\n%s", text, want)
+	}
+
+	bad.options.SkipReport = true
+	if err := os.Remove(report); err != nil {
+		t.Fatal(err)
+	}
+	bad.run()
+	if _, err := os.Stat(report); !os.IsNotExist(err) {
+		t.Errorf("there is a report: %v", err)
+	}
+	bad.options.BadTolerance = 5
+	bad.run()
+	bad.options.BadTolerance = 4
+	bad.wantError(`there are more than 4 bad entries, the last one is ` + relationships + `, line 6: the relationship has no :END_ID`)
+	bad.options.BadTolerance = 0
+	bad.wantError(`line 4: another node has the id "1"`)
+	// Other mistakes still end the import.
+	wrong := newTestImport(t).nodes("N", "id:ID,v:int\n1,a\n")
+	wrong.options.SkipDuplicateNodes, wrong.options.SkipBadRelationships = true, true
+	wrong.wantError(`"a" is not an INTEGER`)
+}

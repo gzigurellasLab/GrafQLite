@@ -30,6 +30,14 @@ func cmdImport(args []string) {
 		fatal(err)
 	}
 	fmt.Printf("import OK: %s (%d nodes, %d relationships, %d properties)\n", path, counts.Nodes, counts.Relationships, counts.Properties)
+	if counts.Skipped == 0 {
+		return
+	}
+	fmt.Printf("%d bad entries are not in the database", counts.Skipped)
+	if !options.SkipReport {
+		fmt.Printf(", see %s", options.ReportFile)
+	}
+	fmt.Println()
 }
 
 // importFlags returns the options of gql import.
@@ -71,6 +79,11 @@ func importFlags(o *bulkimport.Options) *flag.FlagSet {
 	flags.BoolVar(&o.MultilineFields, "multiline-fields", false, "")
 	flags.BoolVar(&o.SkipRepeatedHeaders, "auto-skip-subsequent-headers", false, "")
 	flags.BoolVar(&o.OverwriteDestination, "overwrite-destination", false, "")
+	flags.BoolVar(&o.SkipDuplicateNodes, "skip-duplicate-nodes", false, "")
+	flags.BoolVar(&o.SkipBadRelationships, "skip-bad-relationships", false, "")
+	flags.Int64Var(&o.BadTolerance, "bad-tolerance", o.BadTolerance, "")
+	flags.StringVar(&o.ReportFile, "report-file", o.ReportFile, "")
+	flags.BoolVar(&o.SkipReport, "skip-bad-entries-logging", false, "")
 	flags.Func("input-type", "", only("csv"))
 	flags.Func("input-encoding", "", only("UTF-8"))
 	// These say how Neo4j shall do its work.
