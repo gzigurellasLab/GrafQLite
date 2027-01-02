@@ -34,6 +34,10 @@ func TestImportFull(t *testing.T) {
 	if err != nil || !strings.Contains(output, "Ann;BBob") {
 		t.Errorf("the database has %q, %v", output, err)
 	}
+	output, err = command("import", "full", "c.gqlite", "--nodes=people.csv", "--nodes=people.csv", "--delimiter=;", "--array-delimiter=|", "--quote='", "--skip-duplicate-nodes")
+	if want := "import OK: c.gqlite (1 nodes, 0 relationships, 2 properties)\n1 bad entries are not in the database, see import.report\n"; err != nil || output != want {
+		t.Errorf("got %q, %v, want %q", output, err, want)
+	}
 	for _, test := range []struct {
 		arguments []string
 		want      string
@@ -57,6 +61,7 @@ func TestImportOptions(t *testing.T) {
 		"--delimiter=TAB", `--array-delimiter=\59`, "--vector-delimiter=U+007C", "--quote='", "--id-type=INTEGER",
 		"--trim-strings", "--ignore-empty-strings=true", "--ignore-extra-columns", "--legacy-style-quoting", "--multiline-fields=true",
 		"--auto-skip-subsequent-headers", "--overwrite-destination",
+		"--skip-duplicate-nodes", "--skip-bad-relationships=true", "--bad-tolerance=7", "--report-file=r.txt", "--skip-bad-entries-logging",
 		"--normalize-types=false", "--strict", "--threads=4", "--read-buffer-size=4m", "--max-off-heap-memory=90%", "--high-parallel-io=on", "--format=block",
 		"--input-type=csv", "--input-encoding=utf-8", "--verbose", "x.gqlite"})
 	want := bulkimport.Options{
@@ -66,6 +71,7 @@ func TestImportOptions(t *testing.T) {
 		Delimiter:     '\t', ArrayDelimiter: ';', VectorDelimiter: '|', Quote: '\'', IDType: "integer",
 		TrimStrings: true, IgnoreEmptyStrings: true, IgnoreExtraColumns: true, LegacyQuoting: true, MultilineFields: true,
 		SkipRepeatedHeaders: true, OverwriteDestination: true,
+		SkipDuplicateNodes: true, SkipBadRelationships: true, BadTolerance: 7, ReportFile: "r.txt", SkipReport: true,
 	}
 	if err != nil || path != "x.gqlite" || !reflect.DeepEqual(options, want) {
 		t.Errorf("got %q, %+v, %v, want %+v", path, options, err, want)
