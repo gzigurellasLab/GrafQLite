@@ -139,7 +139,7 @@ func importOptions(mode string, args []string) (path string, options bulkimport.
 	if args, err = withArgumentFiles(args); err != nil {
 		return "", options, err
 	}
-	paths, err := parseMixed(flags, args)
+	paths, err := parseMixed(flags, withEachSource(args))
 	if err != nil {
 		return "", options, err
 	}
@@ -150,6 +150,30 @@ func importOptions(mode string, args []string) (path string, options bulkimport.
 		err = settings.readConfigFile()
 	}
 	return paths[0], options, err
+}
+
+// withEachSource repeats --nodes and --relationships before each of the files
+// that follow them. The name of a database ends with .gqlite.
+func withEachSource(args []string) []string {
+	var all []string
+	option, given := "", false // the option has its first value
+	for i, arg := range args {
+		name, _, hasValue := strings.Cut(arg, "=")
+		switch {
+		case arg == "--":
+			return append(all, args[i:]...)
+		case option != "" && !given:
+			given = true
+		case name == "--nodes" || name == "--relationships":
+			option, given = name, hasValue
+		case strings.HasPrefix(arg, "-") || strings.HasSuffix(arg, ".gqlite"):
+			option = ""
+		case option != "":
+			arg = option + "=" + arg
+		}
+		all = append(all, arg)
+	}
+	return all
 }
 
 // multilineFields is the option for fields with more than one line: true, false,

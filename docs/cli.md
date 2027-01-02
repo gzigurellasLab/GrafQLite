@@ -140,8 +140,8 @@ A field without text gives no property, and `""` gives an empty text.
 
 | Option | Meaning |
 | --- | --- |
-| `--nodes [LABEL[:LABEL]...=]FILE[,FILE]...` | files with nodes, and labels for all of them; can be repeated |
-| `--relationships [TYPE=]FILE[,FILE]...` | files with relationships, and their type; can be repeated |
+| `--nodes [LABEL[:LABEL]...=]FILE[,FILE]...` | files with nodes, and labels for all of them; can be repeated, or have more of these values after it |
+| `--relationships [TYPE=]FILE[,FILE]...` | files with relationships, and their type; can be repeated in the same way |
 | `--delimiter CHAR` | the character between fields, `,` unless given |
 | `--array-delimiter CHAR` | the character between the parts of a list, `;` unless given |
 | `--vector-delimiter CHAR` | the character between the coordinates of a vector, `;` unless given |
