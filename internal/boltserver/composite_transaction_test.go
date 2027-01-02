@@ -56,6 +56,11 @@ func TestTransactionsOnCompositeDatabases(t *testing.T) {
 			"USE films.new SHOW INDEXES YIELD name WHERE name = 'titles' RETURN name => titles",
 			"USE films.new DROP INDEX titles => ",
 		}, "[Dune]"},
+		{"procedures", []string{
+			"USE films.old CALL db.checkpoint() YIELD success RETURN success => true",
+			"CALL { USE films.old CALL db.checkpoint() YIELD success RETURN success AS s } RETURN s => true",
+			"CALL { USE films.old CALL db.info() YIELD name RETURN name AS n } RETURN n => old",
+		}, "[Dune]"},
 		{"other database", []string{"USE neo4j RETURN 1 => 1"}, "[Dune]"},
 		{"administration", []string{"SHOW DATABASES YIELD name, type WHERE type = 'composite' RETURN name => films"}, "[Dune]"},
 		{"in transactions", []string{"UNWIND [1] AS i CALL (i) { USE films.new CREATE (:X) } IN TRANSACTIONS => implicit transaction"}, "[Dune]"},

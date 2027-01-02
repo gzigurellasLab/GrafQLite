@@ -1322,29 +1322,31 @@ func (m *Manager) withSubqueryRouter(params cypher.Params, routedSubquery cypher
 		return m.CanonicalName(name)
 	})
 	authorize, _ := params[cypher.RoutedDatabaseAuthorizerParam].(cypher.RoutedDatabaseAuthorizer)
-	if authorize != nil {
-		copyParams[cypher.SubqueryRouterParam] = cypher.SubqueryRouter(func(database string, query *cypher.Query, source string, routedParams cypher.Params, input map[string]any) (*cypher.Result, error) {
-			authorizedParams, err := authorize(database, query, source, routedParams)
-			if err != nil {
-				return nil, err
-			}
-			return routedSubquery(database, query, source, authorizedParams, input)
-		})
-	} else {
-		copyParams[cypher.SubqueryRouterParam] = routedSubquery
+	// prepare returns the params of a subquery on another database.
+	prepare := func(database string, query *cypher.Query, source string, params cypher.Params) (cypher.Params, error) {
+		own := maps.Clone(params)
+		for _, service := range servicesOfDatabase {
+			delete(own, service)
+		}
+		if authorize == nil {
+			return own, nil
+		}
+		return authorize(database, query, source, own)
 	}
-	routedBatch := cypher.TransactionSubqueryRouter(m.executeRoutedTransactionBatch)
-	if authorize != nil {
-		copyParams[cypher.TransactionSubqueryRouterParam] = cypher.TransactionSubqueryRouter(func(database string, query *cypher.Query, source string, routedParams cypher.Params, inputs []map[string]any) ([]cypher.TransactionSubqueryRow, error) {
-			authorizedParams, err := authorize(database, query, source, routedParams)
-			if err != nil {
-				return nil, err
-			}
-			return routedBatch(database, query, source, authorizedParams, inputs)
-		})
-	} else {
-		copyParams[cypher.TransactionSubqueryRouterParam] = routedBatch
-	}
+	copyParams[cypher.SubqueryRouterParam] = cypher.SubqueryRouter(func(database string, query *cypher.Query, source string, params cypher.Params, input map[string]any) (*cypher.Result, error) {
+		own, err := prepare(database, query, source, params)
+		if err != nil {
+			return nil, err
+		}
+		return routedSubquery(database, query, source, own, input)
+	})
+	copyParams[cypher.TransactionSubqueryRouterParam] = cypher.TransactionSubqueryRouter(func(database string, query *cypher.Query, source string, params cypher.Params, inputs []map[string]any) ([]cypher.TransactionSubqueryRow, error) {
+		own, err := prepare(database, query, source, params)
+		if err != nil {
+			return nil, err
+		}
+		return m.executeRoutedTransactionBatch(database, query, source, own, inputs)
+	})
 	return copyParams
 }
 
