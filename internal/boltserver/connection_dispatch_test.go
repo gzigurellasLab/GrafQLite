@@ -151,7 +151,7 @@ func TestOperatorsHaveNumbers(t *testing.T) {
 
 func numberedOperators(plan map[string]any) []string {
 	arguments, _ := plan["args"].(map[string]any)
-	numbered := []string{fmt.Sprint(plan["operatorType"], " ", arguments["Id"])}
+	numbered := []string{fmt.Sprint(operatorType(plan), " ", arguments["Id"])}
 	children, _ := plan["children"].([]any)
 	for _, child := range children {
 		numbered = append(numbered, numberedOperators(child.(map[string]any))...)

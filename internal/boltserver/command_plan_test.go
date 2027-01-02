@@ -87,8 +87,8 @@ func TestPlansOfShowCommands(t *testing.T) {
 		} else if summary.Plan() != nil {
 			operator = summary.Plan().Operator()
 		}
-		if operator != "ProduceResults" || !slices.Equal(columns, want) || summary.StatementType() != neo4j.StatementTypeReadOnly {
-			t.Errorf("%s: got operator %q, columns %v, type %v; want ProduceResults, %v, read", query, operator, columns, summary.StatementType(), want)
+		if operator != "ProduceResults@neo4j" || !slices.Equal(columns, want) || summary.StatementType() != neo4j.StatementTypeReadOnly {
+			t.Errorf("%s: got operator %q, columns %v, type %v; want ProduceResults@neo4j, %v, read", query, operator, columns, summary.StatementType(), want)
 		}
 		session.Close()
 	}

@@ -3297,7 +3297,7 @@ func addPlanMetadata(plan map[string]any, query *Query, params Params) {
 	runtime := strings.ToUpper(effectiveQueryRuntime(query))
 	args["runtime"] = runtime
 	args["runtime-impl"] = runtime
-	args["version"] = "CYPHER " + version
+	args["version"] = version
 }
 
 // Neo4j exposes estimated cardinality as an operator argument in Bolt plan

@@ -24,7 +24,7 @@ func TestExplainGraphTypeCommandsInTransactions(t *testing.T) {
 			return
 		}
 		summary, err := result.Consume()
-		if err != nil || summary.Plan() == nil || summary.Plan().Operator() != operator {
+		if err != nil || summary.Plan() == nil || operatorName(summary.Plan()) != operator {
 			t.Errorf("%s: %v, %v", query, summary, err)
 		}
 	}

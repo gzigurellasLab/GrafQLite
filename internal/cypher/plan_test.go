@@ -8652,9 +8652,9 @@ func TestExplainAndProfileExposeNeo4jPlanMetadata(t *testing.T) {
 		plannerImpl string
 		runtime     string
 	}{
-		{`EXPLAIN RETURN 1`, "CYPHER 5", "IDP", "SLOTTED"},
-		{`PROFILE CYPHER 25 planner=dp runtime=slotted RETURN 1`, "CYPHER 25", "DP", "SLOTTED"},
-		{`PROFILE CYPHER 25 runtime=pipelined RETURN 1`, "CYPHER 25", "IDP", "PIPELINED"},
+		{`EXPLAIN RETURN 1`, "5", "IDP", "SLOTTED"},
+		{`PROFILE CYPHER 25 planner=dp runtime=slotted RETURN 1`, "25", "DP", "SLOTTED"},
+		{`PROFILE CYPHER 25 runtime=pipelined RETURN 1`, "25", "IDP", "PIPELINED"},
 	} {
 		result, err := Exec(g, mustParseT(t, test.query))
 		if err != nil {

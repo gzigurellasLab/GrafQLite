@@ -40,7 +40,7 @@ func TestResultHasPlan(t *testing.T) {
 	}
 	all := operators(explained)
 	last := all[len(all)-1]
-	if all[0].Operator != "ProduceResults" || all[0].Details != "x" || all[0].Arguments["version"] != "CYPHER 5" ||
+	if all[0].Operator != "ProduceResults" || all[0].Details != "x" || all[0].Arguments["version"] != "5" ||
 		last.Operator != "NodeByLabelScan" || last.Details != "n:A" || last.EstimatedRows != 2000 || !slices.Equal(last.Identifiers, []string{"n"}) ||
 		last.Profiled || last.Rows != 0 {
 		t.Errorf("EXPLAIN: %+v … %+v", all[0], last)

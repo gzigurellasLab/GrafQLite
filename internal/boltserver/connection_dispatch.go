@@ -581,13 +581,11 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	} else if res.SystemUpdates != 0 {
 		summary["stats"] = map[string]any{"system-updates": int64(res.SystemUpdates), "contains-system-updates": true}
 	}
+	planned := strings.ToLower(cmp.Or(res.Database, s.sessionDatabaseName(cs)))
 	if res.Profile != nil {
-		profile := boltProfileMetadata(res.Profile)
-		cypher.NumberOperators(profile)
-		summary["profile"] = profile
+		summary["profile"] = cypher.ServerPlan(boltProfileMetadata(res.Profile), planned)
 	} else if res.Plan != nil {
-		cypher.NumberOperators(res.Plan)
-		summary["plan"] = res.Plan
+		summary["plan"] = cypher.ServerPlan(res.Plan, planned)
 	}
 	statuses := append([]any(nil), res.Statuses...)
 	statuses = append(statuses, s.queryNotifications(cs, query, params)...)
