@@ -414,3 +414,57 @@ func TestSkipBadEntries(t *testing.T) {
 	wrong.options.SkipDuplicateNodes, wrong.options.SkipBadRelationships = true, true
 	wrong.wantError(`"a" is not an INTEGER`)
 }
+
+func TestSchema(t *testing.T) {
+	i := newTestImport(t).nodes("Person", "id:ID,name,age:int\n1,Ann,5\n2,Bob,\n")
+	i.options.Schema = i.file("schema.cypher", `CREATE CONSTRAINT people FOR (p:Person) REQUIRE p.id IS UNIQUE;
+CREATE INDEX names FOR (p:Person) ON (p.name);
+CREATE CONSTRAINT FOR (p:Person) REQUIRE p.age IS :: INTEGER;`)
+	path := filepath.Join(t.TempDir(), "people.gqlite")
+	if _, err := Full(path, i.options); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for query, want := range map[string]string{
+		"SHOW INDEXES YIELD name, type, state WHERE name IN ['names', 'people'] RETURN name, type, state ORDER BY name": "[[names RANGE ONLINE] [people RANGE ONLINE]]",
+		"SHOW CONSTRAINTS YIELD type RETURN count(*)":                                                                   "[[2]]",
+		"MATCH (p:Person {name: 'Bob'}) RETURN p.id":                                                                    "[[2]]",
+	} {
+		result, err := d.Query(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprint(result.Rows); got != want {
+			t.Errorf("%s: got %s, want %s", query, got, want)
+		}
+	}
+	if _, err := d.Query("CREATE (:Person {id: '1'})"); err == nil {
+		t.Error("the constraint has no effect")
+	}
+
+	i.options.Schema = i.file("age.cypher", "CREATE CONSTRAINT FOR (p:Person) REQUIRE p.age IS NOT NULL")
+	i.wantError("CREATE CONSTRAINT FOR (p:Person) REQUIRE p.age IS NOT NULL: ")
+	i.options.Schema = i.file("wrong.cypher", "MATCH (n) DETACH DELETE n")
+	i.wantError("wrong.cypher: MATCH (n) DETACH DELETE n: a schema can only")
+	i.options.Schema = "nothing.cypher"
+	i.wantError("nothing.cypher")
+}
+
+func TestDryRun(t *testing.T) {
+	i := newTestImport(t).nodes("N", "id:ID,v:int\n1,2\n")
+	i.options.DryRun = true
+	path := filepath.Join(t.TempDir(), "n.gqlite")
+	if counts, err := Full(path, i.options); err != nil || counts != (Counts{Nodes: 1, Properties: 2}) {
+		t.Errorf("got %+v, %v", counts, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("there is a database: %v", err)
+	}
+	i.nodes("N", ":ID,v:int\n3,x\n").wantError(`"x" is not an INTEGER`)
+	i.options.Schema = i.file("wrong.cypher", "MATCH (n) DETACH DELETE n")
+	i.wantError("a schema can only")
+}

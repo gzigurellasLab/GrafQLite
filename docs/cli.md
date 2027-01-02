@@ -147,6 +147,8 @@ A field without text gives no property, and `""` gives an empty text.
 | `--multiline-fields` | accept fields in quotes with more than one line |
 | `--auto-skip-subsequent-headers` | leave out the header if a later file repeats it |
 | `--overwrite-destination` | replace the database, which nobody may use at that time |
+| `--schema FILE` | a file with commands for [indexes and constraints](#indexes-and-constraints-of-an-import) |
+| `--dry-run` | read all files and write nothing |
 | `--skip-duplicate-nodes` | leave out a node if another one before it has its id |
 | `--skip-bad-relationships` | leave out a relationship whose type, id, or node is missing |
 | `--bad-tolerance N` | end the import after more than `N` of these entries; -1, the default, allows all |
@@ -177,6 +179,20 @@ files have no effect.
 Any other mistake in a file ends the import, and the error has the line. The
 database is there only once all of it is written. The import needs memory for
 the whole database.
+
+### Indexes and constraints of an import
+
+The file of `--schema` can have `CREATE INDEX`, `CREATE CONSTRAINT`, and `ALTER
+CURRENT GRAPH TYPE SET`, with `;` between them. `CYPHER 25` before a command is also
+for those after it.
+
+```cypher
+CREATE CONSTRAINT FOR (m:Movie) REQUIRE m.movieId IS UNIQUE;
+CREATE INDEX FOR (p:Person) ON (p.name);
+```
+
+If the data break a constraint, there is no database. `--dry-run` reads the
+commands, but does not check the data with them.
 
 A server makes a database from this file with `CREATE DATABASE films OPTIONS
 {seedURI: 'file:///imports/films.gqlite'}`.
