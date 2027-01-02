@@ -349,13 +349,21 @@ func remoteDriverDisplay(driver map[string]any) map[string]any {
 	return result
 }
 
+// remoteQueryLanguage adds a version of Cypher to a query that names none.
 func remoteQueryLanguage(query, language string) string {
 	query = stripRemoteUseClause(query)
-	if language != "" && !regexp.MustCompile(`(?is)^\s*CYPHER\s+(?:5|25)\b`).MatchString(query) {
-		return "CYPHER " + language + " " + query
+	prefix, text, err := cypher.SplitPrefix(query)
+	if language == "" || prefix.Version != "" || err != nil {
+		return query
 	}
-	return query
+	// Options come after the version: CYPHER 25 runtime=slotted.
+	if word := cypherWord.FindStringIndex(query[:len(query)-len(text)]); word != nil {
+		return query[:word[1]] + " " + language + query[word[1]:]
+	}
+	return "CYPHER " + language + " " + query
 }
+
+var cypherWord = regexp.MustCompile(`(?i)\bCYPHER\b`)
 
 // stripRemoteUseClause removes a leading USE clause after the manager has
 // resolved it to a remote alias. It keeps a CYPHER prefix with its options.
@@ -752,7 +760,7 @@ func (alias remoteAlias) query(query string, params cypher.Params) (*cypher.Resu
 	if err != nil {
 		return nil, endOfQuery(ctx, err)
 	}
-	rows, err := collectRemoteResult(ctx, alias.URI, result)
+	rows, err := collectRemoteResult(ctx, alias.URI, result, params)
 	return rows, endOfQuery(ctx, err)
 }
 
@@ -931,7 +939,7 @@ func (tx *remoteAliasTransaction) Query(query string, params cypher.Params) (*cy
 	if err != nil {
 		return nil, endOfQuery(ctx, err)
 	}
-	rows, err := collectRemoteResult(ctx, tx.server, result)
+	rows, err := collectRemoteResult(ctx, tx.server, result, params)
 	return rows, endOfQuery(ctx, err)
 }
 
@@ -979,7 +987,9 @@ func remoteParams(params cypher.Params) map[string]any {
 	return values
 }
 
-func collectRemoteResult(ctx context.Context, server string, result neo4j.ResultWithContext) (*cypher.Result, error) {
+// collectRemoteResult reads the result of a query. It adds the changes that the
+// query made to those of the whole query, which the params have.
+func collectRemoteResult(ctx context.Context, server string, result neo4j.ResultWithContext, params cypher.Params) (*cypher.Result, error) {
 	keys, err := result.Keys()
 	if err != nil {
 		return nil, err
@@ -1001,6 +1011,7 @@ func collectRemoteResult(ctx context.Context, server string, result neo4j.Result
 	if err != nil {
 		return nil, err
 	}
+	recordRemoteChanges(params, summary.Counters())
 	// The driver derives both lists from the same data, in the same order. The
 	// status list also has the outcome of the query, which is not a notification.
 	statusObjects := slices.DeleteFunc(slices.Clone(summary.GqlStatusObjects()), func(status neo4j.GqlStatusObject) bool {
@@ -1111,6 +1122,24 @@ func normalizeRemoteParam(value any) any {
 	}
 }
 
+func recordRemoteChanges(params cypher.Params, counters neo4j.Counters) {
+	for metric, count := range map[string]int{
+		"nodesCreated":         counters.NodesCreated(),
+		"nodesDeleted":         counters.NodesDeleted(),
+		"relationshipsCreated": counters.RelationshipsCreated(),
+		"relationshipsDeleted": counters.RelationshipsDeleted(),
+		"propertiesSet":        counters.PropertiesSet(),
+		"labelsAdded":          counters.LabelsAdded(),
+		"labelsRemoved":        counters.LabelsRemoved(),
+		"indexesAdded":         counters.IndexesAdded(),
+		"indexesRemoved":       counters.IndexesRemoved(),
+		"constraintsAdded":     counters.ConstraintsAdded(),
+		"constraintsRemoved":   counters.ConstraintsRemoved(),
+	} {
+		cypher.RecordQueryProgress(params, metric, int64(count))
+	}
+}
+
 // remoteElements receives the elements of a result.
 type remoteElements struct {
 	*cypher.ForeignElements
@@ -1135,14 +1164,7 @@ func normalizeRemoteValue(value any, elements remoteElements) any {
 		elements.Add(relationship, cypher.ElementIDs{Element: value.ElementId, Start: value.StartElementId, End: value.EndElementId})
 		return relationship
 	case neo4j.Path:
-		path := make(cypher.PathValue, 0, len(value.Nodes)+len(value.Relationships))
-		for i, node := range value.Nodes {
-			path = append(path, normalizeRemoteValue(node, elements))
-			if i < len(value.Relationships) {
-				path = append(path, normalizeRemoteValue(value.Relationships[i], elements))
-			}
-		}
-		return path
+		return normalizeRemotePath(value, elements)
 	case []any:
 		out := make([]any, len(value))
 		for i, item := range value {
@@ -1172,6 +1194,29 @@ func normalizeRemoteValue(value any, elements remoteElements) any {
 	default:
 		return value
 	}
+}
+
+// normalizeRemotePath returns the nodes and the relationships of a path in their
+// order. The driver lists each node once, and the first one begins the path.
+func normalizeRemotePath(path neo4j.Path, elements remoteElements) cypher.PathValue {
+	if len(path.Nodes) == 0 {
+		return cypher.PathValue{}
+	}
+	nodes := make(map[string]any, len(path.Nodes))
+	for _, node := range path.Nodes {
+		nodes[node.ElementId] = normalizeRemoteValue(node, elements)
+	}
+	current := path.Nodes[0].ElementId
+	steps := cypher.PathValue{nodes[current]}
+	for _, relationship := range path.Relationships {
+		if relationship.StartElementId == current {
+			current = relationship.EndElementId
+		} else {
+			current = relationship.StartElementId
+		}
+		steps = append(steps, normalizeRemoteValue(relationship, elements), nodes[current])
+	}
+	return steps
 }
 
 func normalizeRemoteMap(values map[string]any, elements remoteElements) map[string]any {

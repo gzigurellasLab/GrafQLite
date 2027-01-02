@@ -68,3 +68,19 @@ func TestRemoteQueryLanguageStripsNestedUseAndAppliesDefault(t *testing.T) {
 		t.Fatalf("explicit language prefix was not preserved: %q", got)
 	}
 }
+
+// A query has one version, also if its prefix says something else too.
+func TestRemoteQueryLanguageWithPrefix(t *testing.T) {
+	for query, want := range map[string]string{
+		"RETURN 1":                                "CYPHER 25 RETURN 1",
+		"cypher 5 RETURN 1":                       "cypher 5 RETURN 1",
+		"EXPLAIN RETURN 1":                        "CYPHER 25 EXPLAIN RETURN 1",
+		"EXPLAIN CYPHER 5 RETURN 1":               "EXPLAIN CYPHER 5 RETURN 1",
+		"CYPHER runtime=slotted RETURN 1":         "CYPHER 25 runtime=slotted RETURN 1",
+		"PROFILE CYPHER runtime=slotted RETURN 1": "PROFILE CYPHER 25 runtime=slotted RETURN 1",
+	} {
+		if got := remoteQueryLanguage(query, "25"); got != want {
+			t.Errorf("%s: %s", query, got)
+		}
+	}
+}
