@@ -49,7 +49,7 @@ func TestWrongAnnotations(t *testing.T) {
 		`@Log(a: 1, 2) RETURN 1`:                                        "Invalid input '2': expected an identifier (line 1, column 12 (offset: 11))",
 		`@Log(a: 1 RETURN 1`:                                            "Invalid input 'RETURN': expected ',' or ')' (line 1, column 11 (offset: 10))",
 		`@Log(1 + 2) RETURN 1`:                                          "Invalid input '+': expected ')' (line 1, column 8 (offset: 7))",
-		`MATCH (@Node(label: "TEST", properties: {}) n:Label) RETURN n`: "Invalid input '@': expected a variable name, a graph pattern",
+		`MATCH (@Node(label: "TEST", properties: {}) n:Label) RETURN n`: "Invalid input '@': expected a graph pattern, a parameter, a variable name, ')', ':', 'IS', 'WHERE' or '{' (line 1, column 8 (offset: 7))",
 		`MATCH (n) @A() WHERE true RETURN n`:                            "Invalid input '@': expected",
 		`MATCH (n) RETURN n @A()`:                                       "Invalid input '@': expected",
 		`@Log RETURN 1`:                                                 "Invalid input '@': expected",

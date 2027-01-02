@@ -796,6 +796,9 @@ func (p *parser) parseOneClause() (Clause, error) {
 			p.pos += 2
 			return nil, p.unexpected("a graph pattern")
 		}
+		if err := p.incompleteCommand(); err != nil {
+			return nil, err
+		}
 		p.pos++
 		first := p.pos
 		patterns, written, err := p.parseWritten("CREATE", p.parsePatterns)
@@ -807,6 +810,9 @@ func (p *parser) parseOneClause() (Clause, error) {
 		return CreateClause{Patterns: patterns, references: p.referencesTo(first, patterns...), written: written}, nil
 	case p.atKw("insert"):
 		p.pos++
+		if p.atEOF() {
+			return nil, p.wrongInput("'('")
+		}
 		previousMode := p.insertMode
 		p.insertMode = true
 		patterns, written, err := p.parseWritten("INSERT", p.parsePatterns)
@@ -821,6 +827,9 @@ func (p *parser) parseOneClause() (Clause, error) {
 		}
 		return CreateClause{Patterns: patterns, Insert: true, written: written}, nil
 	case p.atKw("drop"):
+		if err := p.incompleteCommand(); err != nil {
+			return nil, err
+		}
 		return p.skipAdmin()
 	case p.atKw("show"):
 		return p.skipAdmin()
@@ -1521,7 +1530,7 @@ func (p *parser) parseForeach() (Clause, error) {
 		return nil, err
 	}
 	if len(updates) == 0 {
-		return nil, p.wrongClause(true, false)
+		return nil, p.wrongInput(p.clauses()...)
 	}
 	if _, err := p.expect(tRParen, "')'"); err != nil {
 		return nil, err

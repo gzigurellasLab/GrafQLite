@@ -1232,6 +1232,8 @@ func (p *parser) parseRelBody(e *RelElem) (types labelsRead, err error) {
 		}
 	} else if p.insertMode && !p.at(tColon) && !p.atKw("is") {
 		return types, p.wrongInput("a variable name", "':'", "'IS'")
+	} else if !p.insertMode {
+		p.follow("a parameter", "a variable name", "'*'", "':'", "'IS'", "'WHERE'", "'{'")
 	}
 	if p.at(tColon) || p.atKw("is") {
 		colon := p.at(tColon)
@@ -1414,6 +1416,7 @@ func (p *parser) parsePropMap() (map[string]Expr, error) {
 		return nil, err
 	}
 	m := map[string]Expr{}
+	p.follow("'}'")
 	for !p.at(tRBrace) {
 		kt, err := p.expectProperty()
 		if err != nil {

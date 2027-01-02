@@ -561,15 +561,18 @@ func (p *parser) parsePostfix() (Expr, error) {
 				}
 				e = p.readExpression(start, index, SliceExpr{Target: e, To: to})
 			} else {
+				p.follow("'..'")
 				idx, err := p.parseExprOpt()
 				if err != nil {
 					return nil, err
 				}
 				if idx == nil && !p.at(tDotDot) {
-					return nil, p.wrongInput("an expression", "'..'")
+					return nil, p.wrongInput("an expression")
 				}
+				p.follow("'..'")
 				if p.at(tDotDot) {
 					p.pos++
+					p.follow("']'")
 					to, err := p.parseExprOpt()
 					if err != nil {
 						return nil, err
@@ -1264,16 +1267,20 @@ func (p *parser) parseCall(name string) (Expr, error) {
 	if p.atKw("distinct") {
 		p.pos++
 		call.Distinct = true
+		p.follow("')'", "','")
 	} else if p.atKw("all") && !p.isPredicateAllCall() {
 		p.pos++ // the default
 		if p.at(tStar) {
 			p.pos++
 			return nil, p.wrongInput("an expression")
 		}
+		p.follow("')'", "','")
+	} else {
+		p.follow("')'", "'ALL'", "'DISTINCT'")
 	}
 	if p.at(tStar) {
 		if lower != "count" {
-			return nil, p.wrongInput("an expression", "')'", "'ALL'", "'DISTINCT'")
+			return nil, p.wrongInput("an expression")
 		}
 		p.pos++
 		call.Star = true
