@@ -516,41 +516,63 @@ func (s *SingleFileStore) reportLog(err error) {
 // ErrNoLog means that a differential backup is not possible.
 var ErrNoLog = errors.New("the server does not have all transactions since the last backup")
 
-// LogAfter returns the changes after a position, for ReadLog. It can begin with
-// metadata that the position has already.
-func (s *SingleFileStore) LogAfter(position Position) ([]byte, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.logAfterLocked(position)
+// openedLog has the files with the changes after a position. They stay readable
+// when a checkpoint removes them.
+type openedLog struct {
+	after Position
+	files []*os.File
+	sizes []int64
 }
 
-func (s *SingleFileStore) logAfterLocked(position Position) ([]byte, error) {
-	differ := func(known uint64) bool { return position.Checksum != 0 && known != 0 && position.Checksum != known }
+// openLogLocked opens the changes after a position, for read.
+func (s *SingleFileStore) openLogLocked(position Position) (*openedLog, error) {
 	if s.log == nil || position.ID != s.log.id || position.ID != s.historyLocked() || position.LSN > s.lsn ||
 		position.LSN <= s.log.segments[0].before && position.LSN != s.log.first || position.LSN < s.log.first ||
-		position.LSN == s.lsn && differ(s.lastChecksum) {
+		position.LSN == s.lsn && position.differs(s.lastChecksum) {
 		return nil, ErrNoLog
 	}
-	var log []byte
+	log := &openedLog{after: position}
 	for _, segment := range s.log.segments {
 		if segment.last < position.LSN {
 			continue
 		}
-		data, err := s.log.read(segment)
+		f, err := os.Open(s.log.file(segment))
 		if err != nil {
+			log.close()
+			return nil, err
+		}
+		log.files, log.sizes = append(log.files, f), append(log.sizes, segment.size)
+	}
+	return log, nil
+}
+
+// differs tells whether the position is after another transaction than the one
+// with this checksum. Each of them can be unknown.
+func (p Position) differs(checksum uint64) bool {
+	return p.Checksum != 0 && checksum != 0 && p.Checksum != checksum
+}
+
+// read returns the changes, for ReadLog. They can begin with metadata that the
+// position has already.
+func (l *openedLog) read() ([]byte, error) {
+	defer l.close()
+	var log []byte
+	for i, f := range l.files {
+		data := make([]byte, l.sizes[i])
+		if _, err := io.ReadFull(f, data); err != nil {
 			return nil, err
 		}
 		records, size := readLog(data)
 		if size != len(data) {
-			return nil, fmt.Errorf("storage: damaged log of %s", s.path)
+			return nil, fmt.Errorf("storage: damaged log %s", f.Name())
 		}
 		offset := 0
 		for _, record := range records {
 			end := offset + singleFrameHeader + 8 + len(record.payload) + singleFrameTrailer
-			if record.LSN == position.LSN && record.kind != singleMetadataKind && differ(record.checksum()) {
+			if record.LSN == l.after.LSN && record.kind != singleMetadataKind && l.after.differs(record.checksum()) {
 				return nil, ErrNoLog
 			}
-			if record.LSN > position.LSN || record.LSN == position.LSN && record.kind == singleMetadataKind {
+			if record.LSN > l.after.LSN || record.LSN == l.after.LSN && record.kind == singleMetadataKind {
 				log = append(log, data[offset:end]...)
 			}
 			offset = end
@@ -559,13 +581,8 @@ func (s *SingleFileStore) logAfterLocked(position Position) ([]byte, error) {
 	return log, nil
 }
 
-func (l *transactionLog) read(segment logSegment) ([]byte, error) {
-	f, err := os.Open(l.file(segment))
-	if err != nil {
-		return nil, err
+func (l *openedLog) close() {
+	for _, f := range l.files {
+		_ = f.Close()
 	}
-	defer f.Close() //nolint:errcheck
-	data := make([]byte, segment.size)
-	_, err = io.ReadFull(f, data)
-	return data, err
 }

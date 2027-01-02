@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -56,7 +57,14 @@ func (d *DB) Replicate(propose func(command []byte) (any, error), mayWrite func(
 		go follow(ctx, d.schemaReader, func() { d.readForeignSchema(file) })
 	}
 	d.mayWrite = mayWrite
-	return &Replica{file}, file.ReplicateWith(d.group, propose, d.noteForeignChange)
+	if err := file.ReplicateWith(d.group, propose, d.noteForeignChange); err != nil {
+		return nil, err
+	}
+	// Each copy has the log, as the next backup can come from any of them.
+	if err := file.KeepLog(); err != nil {
+		slog.Warn("cannot keep transactions for differential backups", "database", d.databaseName, "error", err)
+	}
+	return &Replica{file}, nil
 }
 
 // Applied returns the number of the last command that changed the database.

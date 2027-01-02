@@ -18,10 +18,20 @@ func addNode(t *testing.T, s *SingleFileStore, id uint64) {
 	}
 }
 
+func logAfter(s *SingleFileStore, position Position) ([]byte, error) {
+	s.mu.Lock()
+	log, err := s.openLogLocked(position)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return log.read()
+}
+
 // wantLog checks the transactions that the log has after a position.
 func wantLog(t *testing.T, s *SingleFileStore, after Position, want ...uint64) {
 	t.Helper()
-	log, err := s.LogAfter(after)
+	log, err := logAfter(s, after)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +60,7 @@ func wantLog(t *testing.T, s *SingleFileStore, after Position, want ...uint64) {
 
 func wantNoLog(t *testing.T, s *SingleFileStore, after Position) {
 	t.Helper()
-	if log, err := s.LogAfter(after); err == nil {
+	if log, err := logAfter(s, after); err == nil {
 		t.Errorf("after %+v there is a log of %d bytes", after, len(log))
 	}
 }
@@ -243,7 +253,7 @@ func TestTransactionLogHasMetadata(t *testing.T) {
 	}
 	want := func(after Position, wanted ...string) {
 		t.Helper()
-		log, err := s.LogAfter(after)
+		log, err := logAfter(s, after)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -296,7 +306,7 @@ func TestTransactionLogHasMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = openSmallFile(t, path)
-	log, err := s.LogAfter(second)
+	log, err := logAfter(s, second)
 	if err != nil {
 		t.Fatal(err)
 	}

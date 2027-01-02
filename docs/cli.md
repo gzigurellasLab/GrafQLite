@@ -385,26 +385,55 @@ gql restore ./people-backup.gqlb ./people-restored.gqlite
 While a server has a database open, the server makes the archive:
 
 ```sh
-gql backup --from bolt://localhost:7687 --user neo4j --password secret \
+gql backup --from localhost:7687 --user neo4j --password secret \
   --to-path /backups films 'archive-*'
 ```
 
 | Option | Meaning |
 | --- | --- |
-| `--from URI` | the Bolt address of the server, as drivers use it, such as `bolt+s://graph.example.com` |
+| `--from URI` | the Bolt address of the server, as drivers use it, such as `bolt+s://graph.example.com`, or `localhost:7687`. With several ones, separated by commas, the command asks one after another |
 | `--to-path DIRECTORY` | where the archives are written |
+| `--type TYPE` | `FULL`, `DIFF`, or `AUTO`, which is the default |
+| `--compress` | compress the archives. This is the default. With `=false` behind it, they are larger, and need less time |
+| `--prefer-diff-as-parent` | continue the last differential archive, also after a later full one |
+| `--skip-empty-diffs` | write no archive if nothing has changed |
+| `--skip-backup-chain-validation` | do not look whether the archives in the directory are complete |
 
 The names of the databases can be patterns with `*`, `?` and `[a-z]`, and the
 default is `neo4j`. Each archive gets a name such as
 `films-2027-01-31T10-20-30.backup`, and is checked before. The user needs the
 role `admin`. `GQL_BOLT_USERNAME` and `GQL_BOLT_PASSWORD` take the place of
 `--user` and `--password`, which other users of the computer can see. If one
-database fails, the others are still written, and the status is 1.
+database fails, or one server does not answer, the others are still asked, and
+the status is 1.
+
+A full archive has the whole database. A differential one has only what has
+changed since the last archive in the same directory, so it is small and fast.
+`AUTO` makes a differential archive if it can, and otherwise a full one. `DIFF`
+fails then. So the first archive of a database is always a full one.
+
+```sh
+gql backup --from localhost:7687 --to-path /backups films   # each hour
+gql backup --from localhost:7687 --to-path /backups --type FULL films   # each week
+gql restore /backups/films-2027-01-31T10-20-30.backup ./films.gqlite
+```
+
+To restore a differential archive, leave those that it continues in the same
+directory. `gql restore` finds them, and applies the changes to the last full
+one. It needs less time if the full archive is not old.
+
+For this, a server keeps the transactions of a database from its first backup on,
+in a directory beside the file of the database. In a cluster all servers do so
+from the start, and the archives can come from different ones. The setting
+`db.tx_log.rotation.retention_policy` says for how long: by default two days, and
+at most 2 GB. If the last archive is older, the next one is a full one.
 
 The command calls the procedure `grafqlite.backup()`, which returns the archive
-in parts as `data`. So another program can do the same with any driver. Whoever
-may execute admin procedures in a database can read all of it this way. The
-server needs memory for about one more copy of the database while it runs.
+in parts as `data`. So another program can do the same with any driver. Its first
+argument is the file `information.json` of an archive that the new one continues.
+Whoever may execute admin procedures in a database can read all of it this way. A
+full archive needs about two more copies of the database in the memory of the
+server while it runs, and the second one is smaller if it is compressed.
 
 Destinations must not already exist. Directory-backed databases contain their
 snapshot, WAL segments, and schema catalogs together; back them up and restore

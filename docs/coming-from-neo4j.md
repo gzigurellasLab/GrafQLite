@@ -49,7 +49,6 @@ deletes data in a database that exists.
 | Neo4j Browser | `gql serve --web` starts a [web editor](serving.md#web-editor) of its own, with an [HTTP API](http-api.md) of its own |
 | `LOAD CSV ... WITH SECRET` | New in Neo4j 2026.12. Its manuals do not describe yet how to manage the secrets |
 | Sharded databases | Not part of the Enterprise edition, but of a product of its own, Infinigraph |
-| Differential backups | [Backups](cli.md#backup-and-restore) are always complete |
 | Metrics of the JVM | [All others](metrics.md) have Neo4j's names |
 
 ## What is different
