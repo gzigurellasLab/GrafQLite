@@ -12,6 +12,7 @@ complete usage text.
 | `gql query PATH CYPHER` | Execute Cypher and print JSON results |
 | `gql stats PATH` | Print node/relationship counts, labels, and types |
 | `gql check PATH` | Validate storage and schema catalogs |
+| `gql info PATH` | Show the [format and the last transaction](#information-about-database-files) of a database file |
 | `gql backup PATH DEST` | Create a validated native copy or `.gqlb` archive |
 | `gql restore SOURCE DEST` | Restore a native file, or [an archive or a chain of them](#backup-and-restore) |
 | `gql convert SOURCE DEST` | Copy between directory-backed and `.gqlite` formats |
@@ -373,6 +374,22 @@ Options that only say how Neo4j does the work have no effect, for example
 `--property-shard-count`, `--source-format`, `--target-format`, `--compress` and
 `--split-archive-part-size`. To copy the files of a server in a cluster, write to
 another file and create a database from it.
+
+## Information about database files
+
+`gql info` describes a database file, or those of a server, without opening the
+databases or changing the files. Its output is that of
+`neo4j-admin database info`:
+
+```sh
+gql info ./people.gqlite
+gql info --from-path ./data 'film*'     # databases of a server
+gql info --from-path ./data --format json
+```
+
+Of a database that a program uses, it only says so. A database needs recovery if
+its file ends with a transaction that a crash cut off. The next start does it. In
+a cluster, the files have the IDs of the databases as their names.
 
 ## Backup and restore
 

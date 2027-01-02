@@ -6,6 +6,7 @@
 //	gql query <file.db|file.gqlite> "<cypher>" run any query, print JSON
 //	gql stats <file.db|file.gqlite>  print node/rel counts, labels, types
 //	gql check <file.db|file.gqlite>  validate storage and schema catalogs
+//	gql info <file.gqlite|directory>  show the format and last transaction of files
 //	gql backup <source.db|source.gqlite> <dest.db|dest.gqlite|dest.gqlb> create a checkpointed backup copy
 //	gql restore <archive|directory|backup.gqlite> <file.db|file.gqlite> restore and validate a backup
 //	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite> convert storage format
@@ -111,6 +112,7 @@ var commands = map[string]func(args []string){
 	"init":                 cmdInit,
 	"query":                cmdQuery,
 	"stats":                cmdStats,
+	"info":                 cmdInfo,
 	"check":                cmdCheck,
 	"backup":               cmdBackup,
 	"restore":              cmdRestore,
@@ -151,6 +153,8 @@ const usageText = `usage:
 	gql query <file.db|file.gqlite> "<cypher>" [--params JSON | --params-file FILE]
 	gql stats <file.db|file.gqlite>
 	gql check <file.db|file.gqlite>
+	gql info <file.gqlite|directory> [--format text|json]
+	gql info --from-path DIRECTORY [--format text|json] [NAME]
 	gql backup <source.db|source.gqlite> <dest.db|dest.gqlite|dest.gqlb>
 	gql backup --from <bolt://server:port>[,<bolt://server:port>...] --to-path <directory> [--temp-path <directory>] [--user USER --password PASS] [--type FULL|DIFF|AUTO] [--include-metadata none|all|users|roles] [--keep-failed] [--compress | --compress=false] [--prefer-diff-as-parent] [--skip-empty-diffs] [--skip-backup-chain-validation] [<database>...]
 	gql restore <archive|directory|backup.gqlite> <file.db|file.gqlite> [--source-database NAME]
