@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -86,5 +87,14 @@ func loadTemporalPatternLocation(name string) (*time.Location, error) {
 	if name == "UTC" {
 		return time.FixedZone("UTC", 0), nil
 	}
-	return time.LoadLocation(name)
+	if zone, known := loadedZones.Load(name); known {
+		return zone.(*time.Location), nil
+	}
+	zone, err := time.LoadLocation(name) // which reads a file
+	if err == nil && zoneNames[strings.ToLower(name)] == name {
+		loadedZones.Store(name, zone)
+	}
+	return zone, err
 }
+
+var loadedZones sync.Map // from the name of a time zone to its *time.Location

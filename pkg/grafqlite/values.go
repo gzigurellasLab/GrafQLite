@@ -115,6 +115,23 @@ func (p Point) engineValue() (cypher.PointValue, error) {
 	return cypher.PointValue{}, fmt.Errorf("a point has 2 or 3 coordinates, not %d", len(p.Coordinates))
 }
 
+// zonedDateTime keeps the name of a time zone if Cypher knows it with the same
+// offset. Go also has zones such as Local, which mean something else elsewhere.
+func zonedDateTime(t time.Time) cypher.DateTimeValue {
+	if name := cypher.ZoneName(t); name != "" {
+		_, offset := t.Zone()
+		known, ok := cypher.ZoneByID(name)
+		if ok {
+			_, usual := t.In(known).Zone()
+			ok = offset == usual
+		}
+		if !ok {
+			t = t.In(time.FixedZone("", offset))
+		}
+	}
+	return cypher.NewDateTimeValue(t)
+}
+
 func clockOf(t time.Time, zone *time.Location) time.Time {
 	return time.Date(1970, 1, 1, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), zone)
 }
@@ -257,7 +274,7 @@ func (c converter) toEngine(value any) (any, error) {
 	case LocalDateTime:
 		return v.engineValue(), nil
 	case time.Time:
-		return cypher.NewDateTimeValue(v), nil
+		return zonedDateTime(v), nil
 	case time.Duration:
 		return cypher.NewDurationValue(0, 0, int64(v.Truncate(time.Second)/time.Second), int64(v%time.Second)), nil
 	case Duration:
