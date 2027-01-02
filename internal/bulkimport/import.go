@@ -38,6 +38,9 @@ type Options struct {
 	OverwriteDestination bool
 	PatternStyle         string // of files: regex, glob, or none
 
+	Schema string // a file with commands for indexes and constraints, or ""
+	DryRun bool   // read all files and write nothing
+
 	SkipDuplicateNodes   bool   // after the first node with an id
 	SkipBadRelationships bool   // without one of their nodes or a type
 	BadTolerance         int64  // how many of them are not an error, or -1
@@ -84,17 +87,55 @@ func Full(path string, options Options) (Counts, error) {
 	if !strings.HasSuffix(path, ".gqlite") {
 		return Counts{}, fmt.Errorf("the name of the database must end with .gqlite, not %q", path)
 	}
+	schema, err := options.readSchema()
+	if err != nil {
+		return Counts{}, err
+	}
 	i := &importer{Options: options, graph: graph.New(), nodes: map[nodeID]uint64{}, groups: map[string]bool{}}
-	err := db.Create(path, options.OverwriteDestination, func(target *db.DB) error {
+	if options.DryRun {
+		if err := errors.Join(i.run(), i.closeReport()); err != nil {
+			return Counts{}, err
+		}
+		return i.counts, nil
+	}
+	err = db.Create(path, options.OverwriteDestination, func(target *db.DB) error {
 		if err := i.run(); err != nil {
 			return err
 		}
-		return target.Load(i.graph)
+		if err := target.Load(i.graph); err != nil {
+			return err
+		}
+		for _, command := range schema {
+			if _, err := target.Query(command); err != nil {
+				return fmt.Errorf("%s: %w", command, err)
+			}
+		}
+		return nil
 	})
 	if err = errors.Join(err, i.closeReport()); err != nil {
 		return Counts{}, err
 	}
 	return i.counts, nil
+}
+
+// readSchema returns the commands in the file for the schema.
+func (o *Options) readSchema() ([]string, error) {
+	if o.Schema == "" {
+		return nil, nil
+	}
+	file, err := open(o.Schema)
+	if err != nil {
+		return nil, err
+	}
+	script, err := io.ReadAll(file)
+	if err = errors.Join(err, file.Close()); err != nil {
+		return nil, fmt.Errorf("%s: %w", o.Schema, err)
+	}
+	commands, err := cypher.SchemaScript(string(script))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %s", o.Schema, strings.TrimPrefix(err.Error(), "cypher: "))
+	}
+	return commands, nil
 }
 
 // nodeID is the id of a node in the files.

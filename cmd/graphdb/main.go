@@ -154,7 +154,7 @@ const usageText = `usage:
 	                [--multiline-fields] [--auto-skip-subsequent-headers] [--overwrite-destination]
 	                [--skip-duplicate-nodes] [--skip-bad-relationships] [--bad-tolerance N]
 	                [--report-file FILE] [--skip-bad-entries-logging]
-	                [--path-pattern-style regex|glob|none]
+	                [--path-pattern-style regex|glob|none] [--schema FILE] [--dry-run]
 	                         make a database from CSV files
 	gql mcp   <file.db>
 	gql memory-mcp             serve curated GrafQLite memory tools over Bolt (env-configured)

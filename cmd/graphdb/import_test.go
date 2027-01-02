@@ -38,6 +38,10 @@ func TestImportFull(t *testing.T) {
 	if want := "import OK: c.gqlite (1 nodes, 0 relationships, 2 properties)\n1 bad entries are not in the database, see import.report\n"; err != nil || output != want {
 		t.Errorf("got %q, %v, want %q", output, err, want)
 	}
+	output, err = command(append([]string{"import", "full", "--dry-run"}, arguments[2:]...)...)
+	if want := "dry run OK, nothing is written (2 nodes, 1 relationships, 4 properties)\n"; err != nil || output != want {
+		t.Errorf("got %q, %v, want %q", output, err, want)
+	}
 	for _, test := range []struct {
 		arguments []string
 		want      string
@@ -58,7 +62,7 @@ func TestImportFull(t *testing.T) {
 func TestImportOptions(t *testing.T) {
 	path, options, err := importOptions([]string{
 		"--nodes=a.csv", "--nodes=A:B=/x/b=c.csv, c.csv", "--nodes=/x/a=b.csv", "--relationships=R=r.csv",
-		"--delimiter=TAB", `--array-delimiter=\59`, "--vector-delimiter=U+007C", "--quote='", "--id-type=INTEGER", "--path-pattern-style=GLOB",
+		"--delimiter=TAB", `--array-delimiter=\59`, "--vector-delimiter=U+007C", "--quote='", "--id-type=INTEGER", "--path-pattern-style=GLOB", "--schema=s.cypher", "--dry-run",
 		"--trim-strings", "--ignore-empty-strings=true", "--ignore-extra-columns", "--legacy-style-quoting", "--multiline-fields=true",
 		"--auto-skip-subsequent-headers", "--overwrite-destination",
 		"--skip-duplicate-nodes", "--skip-bad-relationships=true", "--bad-tolerance=7", "--report-file=r.txt", "--skip-bad-entries-logging",
@@ -68,7 +72,7 @@ func TestImportOptions(t *testing.T) {
 		Nodes: []bulkimport.Source{
 			{Files: []string{"a.csv"}}, {Names: []string{"A", "B"}, Files: []string{"/x/b=c.csv", "c.csv"}}, {Files: []string{"/x/a=b.csv"}}},
 		Relationships: []bulkimport.Source{{Names: []string{"R"}, Files: []string{"r.csv"}}},
-		Delimiter:     '\t', ArrayDelimiter: ';', VectorDelimiter: '|', Quote: '\'', IDType: "integer", PatternStyle: "glob",
+		Delimiter:     '\t', ArrayDelimiter: ';', VectorDelimiter: '|', Quote: '\'', IDType: "integer", PatternStyle: "glob", Schema: "s.cypher", DryRun: true,
 		TrimStrings: true, IgnoreEmptyStrings: true, IgnoreExtraColumns: true, LegacyQuoting: true, MultilineFields: true,
 		SkipRepeatedHeaders: true, OverwriteDestination: true,
 		SkipDuplicateNodes: true, SkipBadRelationships: true, BadTolerance: 7, ReportFile: "r.txt", SkipReport: true,

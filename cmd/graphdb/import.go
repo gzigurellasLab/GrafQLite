@@ -29,7 +29,11 @@ func cmdImport(args []string) {
 	if err != nil {
 		fatal(err)
 	}
-	fmt.Printf("import OK: %s (%d nodes, %d relationships, %d properties)\n", path, counts.Nodes, counts.Relationships, counts.Properties)
+	done := "import OK: " + path
+	if options.DryRun {
+		done = "dry run OK, nothing is written"
+	}
+	fmt.Printf("%s (%d nodes, %d relationships, %d properties)\n", done, counts.Nodes, counts.Relationships, counts.Properties)
 	if counts.Skipped == 0 {
 		return
 	}
@@ -85,6 +89,8 @@ func importFlags(o *bulkimport.Options) *flag.FlagSet {
 	flags.Int64Var(&o.BadTolerance, "bad-tolerance", o.BadTolerance, "")
 	flags.StringVar(&o.ReportFile, "report-file", o.ReportFile, "")
 	flags.BoolVar(&o.SkipReport, "skip-bad-entries-logging", false, "")
+	flags.StringVar(&o.Schema, "schema", "", "")
+	flags.BoolVar(&o.DryRun, "dry-run", false, "")
 	flags.Func("input-type", "", only("csv"))
 	flags.Func("input-encoding", "", only("UTF-8"))
 	// These say how Neo4j shall do its work.
