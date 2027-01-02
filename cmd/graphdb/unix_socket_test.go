@@ -51,6 +51,25 @@ func TestClientsOnAUnixSocket(t *testing.T) {
 	}
 }
 
+func TestForgottenPassword(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bolt.sock")
+	server := startAlone(t, "server.bolt.unix_socket_enabled=true", "server.bolt.unix_socket_path="+path, "server.bolt.unix_socket_auth=false")
+	server.waitFor("neo4j", "RETURN 1 AS n", int64(1))
+	if file, err := os.Stat(path); err != nil || file.Mode() != os.ModeSocket|0o711 {
+		t.Errorf("the file: %v, %v", file.Mode(), err)
+	}
+	if _, err := neo4j.ExecuteQuery(t.Context(), socketClient(t, path, "forgotten"), "ALTER USER neo4j SET PASSWORD 'another-secret' CHANGE NOT REQUIRED", nil,
+		neo4j.EagerResultTransformer, neo4j.ExecuteQueryWithDatabase("system")); err != nil {
+		t.Fatal(err)
+	}
+	if err := connect(t, server, "neo4j", "another-secret").VerifyAuthentication(t.Context(), nil); err != nil {
+		t.Errorf("the new password: %v", err)
+	}
+	if err := connect(t, server, "neo4j", "forgotten").VerifyAuthentication(t.Context(), nil); err == nil {
+		t.Error("other clients need no login either")
+	}
+}
+
 func TestUnixSocketsThatCannotBeOpened(t *testing.T) {
 	taken := filepath.Join(t.TempDir(), "notes.txt")
 	if err := os.WriteFile(taken, []byte("keep me"), 0o600); err != nil {

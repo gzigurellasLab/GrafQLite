@@ -16,10 +16,20 @@ import (
 
 // serveConn owns the protocol lifecycle for one client connection. Message-specific work is delegated to the existing
 // query and streaming helpers so the network loop remains a small dispatcher.
-func (s *Server) serveConn(conn net.Conn) { s.serve(conn, false) }
+func (s *Server) serveConn(conn net.Conn) { s.serve(conn, fromClient) }
 
-// serve serves a client, or with relayed another server of the cluster.
-func (s *Server) serve(conn net.Conn, relayed bool) {
+// origin is where a connection comes from.
+type origin int
+
+const (
+	fromClient  origin = iota
+	fromServer         // another server of the cluster passes on a transaction
+	fromTrusted        // whoever connects is allowed everything
+)
+
+// serve serves a client, or another server of the cluster.
+func (s *Server) serve(conn net.Conn, from origin) {
+	relayed := from == fromServer
 	defer conn.Close()
 	loginTimeout := s.loginTimeout
 	if loginTimeout == 0 {
@@ -37,6 +47,7 @@ func (s *Server) serve(conn net.Conn, relayed bool) {
 		serverAddress: conn.LocalAddr().String(),
 		clientAddress: conn.RemoteAddr().String(),
 		relayed:       relayed,
+		trusted:       from == fromTrusted,
 	}
 	cs.database = s.homeDatabase(cs)
 	if !relayed {

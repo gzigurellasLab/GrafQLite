@@ -187,7 +187,13 @@ func (s *Server) listActiveLocksForQuery(requester *connState, database *db.DB, 
 
 // Serve accepts connections on l until the listener is closed or an accept error occurs; each connection is served in a
 // new goroutine and does not block the others.
-func (s *Server) Serve(l net.Listener) error {
+func (s *Server) Serve(l net.Listener) error { return s.serveAll(l, fromClient) }
+
+// ServeWithoutLogin is Serve for a listener that only an administrator can
+// reach. Its clients need no password and have all privileges.
+func (s *Server) ServeWithoutLogin(l net.Listener) error { return s.serveAll(l, fromTrusted) }
+
+func (s *Server) serveAll(l net.Listener, from origin) error {
 	if s.loadError != nil {
 		return s.loadError
 	}
@@ -196,7 +202,7 @@ func (s *Server) Serve(l net.Listener) error {
 		if err != nil {
 			return err
 		}
-		go s.serveConn(conn)
+		go s.serve(conn, from)
 	}
 }
 
@@ -330,6 +336,7 @@ type connState struct {
 	queryCancel        atomic.Pointer[queryCancellation]
 	inbox              *inbox
 	relayed            bool           // the client is another server of the cluster
+	trusted            bool           // the client needs no login and has all privileges
 	wantsRouting       bool           // the client lets the server pass its transactions to others
 	hello              map[string]any // without the login
 	relay              *relay         // nil before the first transaction on another server
@@ -404,7 +411,7 @@ func (s *Server) executeQuery(cs *connState, query string, params cypher.Params)
 	params[cypher.ShowTableParam] = cypher.ShowTable(func(command string, params cypher.Params) (*cypher.Result, error) {
 		return s.showTableOf(cs, command, params)
 	})
-	if s.authEnabled() {
+	if s.restricts(cs) {
 		params[cypher.ExecutionCatalogParam] = s.executionCatalog(cs)
 	}
 	if result, handled, err := s.planAdministration(cs, query, params); handled {

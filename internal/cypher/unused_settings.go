@@ -1,7 +1,6 @@
 package cypher
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 )
@@ -195,18 +194,6 @@ server.threads.worker_count
 server.unmanaged_extension_classes
 server.windows_service_name
 `)
-
-// unsupportedSettings are the other settings in the manual that do not work.
-var unsupportedSettings = strings.Fields(`
-server.bolt.unix_socket_auth
-`)
-
-func unknownSetting(name string) string {
-	if slices.ContainsFunc(unsupportedSettings, func(other string) bool { return strings.EqualFold(other, name) }) {
-		return fmt.Sprintf("GrafQLite does not support the setting %q", name)
-	}
-	return fmt.Sprintf("Unknown configuration setting %q", name)
-}
 
 // KnownSetting reports whether a server has a setting.
 func KnownSetting(name string) bool {

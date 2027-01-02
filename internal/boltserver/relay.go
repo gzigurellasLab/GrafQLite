@@ -52,7 +52,7 @@ func (s *Server) ServeRelays(l net.Listener) error {
 		if err != nil {
 			return err
 		}
-		go s.serve(conn, true)
+		go s.serve(conn, fromServer)
 	}
 }
 

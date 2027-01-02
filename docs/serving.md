@@ -136,6 +136,11 @@ only the user of the server has by default. The server removes the file when it
 stops. After a crash, it starts again only if you remove the file, or with
 `server.bolt.unix_socket_delete=true`.
 
+With `server.bolt.unix_socket_auth=false`, clients of the file need no login and
+may do everything. This helps if nobody knows the password of an administrator
+anymore. Leave the permissions of the file at the default then, so that only the
+user of the server has this access.
+
 The web editor has write access and does not add authentication, so keep it on
 loopback or place it behind an appropriately secured network boundary.
 

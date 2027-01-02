@@ -104,12 +104,7 @@ func (s *Server) accessTable(requester *connState, command *cypher.ShowAccessCom
 		}
 		return table, nil
 	case "AUTH RULES":
-		showRoles := false
-		if requester != nil {
-			granted, denied := s.rolePrivilegeFlagsForUser(requester.roles, requester.principal, "", privilegeRequirement{Scope: "DBMS", Action: "SHOW ROLE"})
-			showRoles = granted && !denied
-		}
-		table := s.showAuthRules(command.AsCommands, showRoles)
+		table := s.showAuthRules(command.AsCommands, s.mayOnServer(requester, "SHOW ROLE"))
 		if command.AsCommands && !all {
 			table = onlyColumns(table, "command")
 		}

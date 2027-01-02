@@ -348,7 +348,7 @@ func (s *Server) selectCommandDatabase(cs *connState, query string) (command str
 		}
 		return command, restore, nil
 	}
-	if s.authEnabled() {
+	if s.restricts(cs) {
 		if user, ok := s.sessionUser(cs); ok {
 			cs.roles = append(cs.roles[:0], user.Roles...) // another session may have changed them
 		}

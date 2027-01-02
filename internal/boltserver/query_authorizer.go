@@ -10,7 +10,7 @@ import (
 // of a connection, with the privileges that the user has for such a query.
 func (s *Server) letProceduresRunQueries(cs *connState, params cypher.Params) {
 	delete(params, cypher.QueryAuthorizerParam)
-	if !s.authEnabled() {
+	if !s.restricts(cs) {
 		return
 	}
 	principal, roles := cs.principal, slices.Clone(cs.roles)

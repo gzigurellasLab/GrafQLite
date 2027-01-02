@@ -300,6 +300,11 @@ func (s *Server) authEnabled() bool {
 	return len(s.users) != 0
 }
 
+// restricts tells whether privileges limit what a connection may do.
+func (s *Server) restricts(cs *connState) bool {
+	return s.authEnabled() && (cs == nil || !cs.trusted)
+}
+
 // loadUsers reads the stored users, roles, privileges, and rules. After an
 // error, the server must not start: it would not know what it has to deny.
 func (s *Server) loadUsers() error {
