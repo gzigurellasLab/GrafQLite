@@ -37,6 +37,7 @@ type serveOptions struct {
 	settings                   []string       // NAME=VALUE
 	reloads                    []func() error // for dbms.security.reloadTLS()
 	clusterTLS                 *tls.Config    // for connections with other servers of the cluster
+	login                      bool           // is necessary for clients, see decideLogin
 }
 
 func parseServeOptions(args []string) (serveOptions, error) {
@@ -149,7 +150,6 @@ func (o serveOptions) users() map[string]boltserver.User {
 
 // apply sets what the options say about the whole process.
 func (o *serveOptions) apply() error {
-	cypher.SetAuthEnabled(len(o.users()) != 0)
 	if o.configFile != "" {
 		if err := o.readConfigFile(); err != nil {
 			return err

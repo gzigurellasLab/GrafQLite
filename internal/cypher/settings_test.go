@@ -63,7 +63,7 @@ func TestErrorsOfSetConfigValue(t *testing.T) {
 func TestSettingOfAuthentication(t *testing.T) {
 	SetAuthEnabled(false)
 	t.Cleanup(func() { SetAuthEnabled(true) })
-	row := ConfigurationSettingsResult([]string{authEnabledSetting}).Rows[0]
+	row := ConfigurationSettingsResult([]string{AuthEnabledSetting}).Rows[0]
 	if row[1] != "false" || row[3] != "true" || row[5] != "false" || row[6] != true {
 		t.Errorf("got %v", row)
 	}

@@ -143,6 +143,16 @@ The server stores users, roles, and privileges in `auth.json` in the root, or in
 `<database>.auth.json` for one database. Keep this file in your backups. If it is
 damaged, the server does not start, as it would not know what to deny.
 
+Once there are users, clients have to log in, also if a later start has no `--user`.
+So the options are necessary only once, and a password need not be in the command line.
+If a start has them, they replace the stored password of that user.
+
+| `dbms.security.auth_enabled` | |
+| --- | --- |
+| not set | clients have to log in if there are users |
+| `true` | as in Neo4j: without users, the server makes the user `neo4j` with the password `neo4j`, which the first login has to change |
+| `false` | nobody has to log in, and only this computer can connect |
+
 To replace the certificate without a restart, write the new files over the old
 ones and run `CALL dbms.security.reloadTLS()` as administrator. New connections
 use the new certificate. If the files are not valid, the call fails and the

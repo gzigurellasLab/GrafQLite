@@ -422,11 +422,11 @@ func cmdServe(args []string) {
 	}
 	defer d.Close()
 	var srv *boltserver.Server
-	users := options.users()
-	if err := validateServeSecurity(options.addresses(), users); err != nil {
+	users, err := options.decideLogin(func() (bool, error) { return boltserver.HasUsers(d) })
+	if err != nil {
 		fatal(err)
 	}
-	if len(users) != 0 {
+	if options.login {
 		srv = boltserver.NewServerWithUsers(d, serverVersion, users)
 	} else {
 		srv = boltserver.NewServer(d, serverVersion)
@@ -507,11 +507,11 @@ func cmdServeRoot(args []string) {
 		fmt.Fprintf(os.Stderr, "gql: database %q is unavailable: %v\n", name, err)
 	}
 	var srv *boltserver.Server
-	users := options.users()
-	if err := validateServeSecurity(options.addresses(), users); err != nil {
+	users, err := options.decideLogin(func() (bool, error) { return boltserver.HasUsersOf(m) })
+	if err != nil {
 		fatal(err)
 	}
-	if len(users) != 0 {
+	if options.login {
 		srv = boltserver.NewServerWithManagerUsers(m, serverVersion, users)
 	} else {
 		srv = boltserver.NewServerWithManager(m, serverVersion)
@@ -543,8 +543,8 @@ func cmdServeRoot(args []string) {
 	}
 }
 
-func validateServeSecurity(addresses []string, users map[string]boltserver.User) error {
-	open, err := openToOthers(addresses, users)
+func validateServeSecurity(addresses []string, login bool) error {
+	open, err := openToOthers(addresses, login)
 	if open != "" {
 		return fmt.Errorf("refusing unauthenticated non-loopback Bolt bind %q; configure --user/--password (and TLS for untrusted networks)", open)
 	}
@@ -553,14 +553,14 @@ func validateServeSecurity(addresses []string, users map[string]boltserver.User)
 
 // openToOthers returns the first host that other computers reach without a
 // login, or "" if there is none.
-func openToOthers(addresses []string, users map[string]boltserver.User) (string, error) {
+func openToOthers(addresses []string, login bool) (string, error) {
 	for _, address := range addresses {
 		listen, _, err := net.SplitHostPort(address)
 		if err != nil {
 			return "", err
 		}
 		ip := net.ParseIP(listen)
-		if len(users) == 0 && listen != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		if !login && listen != "localhost" && (ip == nil || !ip.IsLoopback()) {
 			return listen, nil
 		}
 	}
