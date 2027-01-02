@@ -2560,6 +2560,9 @@ func (m *Manager) DropWithOptions(name string, cascadeAliases bool, dataAction s
 	if err := os.Rename(source, backup); err != nil {
 		return err
 	}
+	if err := storage.RemoveLog(source); err != nil {
+		return err
+	}
 	if _, quarantined := m.quarantined[name]; quarantined {
 		if err := m.setQuarantineLocked(name, nil); err != nil {
 			return err

@@ -69,6 +69,10 @@ type SingleFileStore struct {
 	metadata                  map[string][]byte
 	changeBatches             []ChangeBatch
 	replication               replication
+	log                       *transactionLog // nil if nobody needs it
+	lastChecksum              uint64          // of the last transaction, or 0
+	logRotate                 func() int64
+	logObsolete               func(LogAmount) bool
 	testAfterSync             func()
 	testAfterCheckpointRename func()
 	testBeforeCommitSync      func() error
@@ -200,6 +204,7 @@ func (s *SingleFileStore) load() error {
 		return err
 	}
 	if info.Size() == 0 {
+		s.openLog(nil)
 		return s.initializeEmptyFile()
 	}
 	if info.Size() > s.maxBytes {
@@ -313,6 +318,7 @@ func (s *SingleFileStore) load() error {
 	}
 	s.g.Publish()
 	s.loadReplication()
+	s.openLog(frames)
 	if version == singleFileVersionV1 || version == singleFileVersionV2 {
 		if err := s.checkpointLocked(); err != nil {
 			return fmt.Errorf("storage: migrate single-file v%d to v%d: %w", version, singleFileVersion, err)
@@ -670,6 +676,7 @@ func (s *SingleFileStore) commitLockedWithChanges(ms []Mutation, changes []byte)
 		s.testAfterSync()
 	}
 	s.g, s.lsn = next, s.lsn+1
+	s.logLocked(record)
 	if changes != nil {
 		s.changeBatches = append(s.changeBatches, ChangeBatch{LSN: s.lsn, Data: append([]byte(nil), changes...)})
 	}
@@ -866,6 +873,7 @@ func (s *SingleFileStore) putMetadataLocked(name string, value []byte) error {
 		return err
 	}
 	s.metadata[name] = append([]byte(nil), value...)
+	s.logLocked(s.encodeMetadata(MetadataEntry{name, value}))
 	return nil
 }
 
@@ -889,6 +897,7 @@ func (s *SingleFileStore) Load(g *graph.Graph) error {
 		return err
 	}
 	s.g, s.lsn = content.graph, content.lsn
+	s.restartLogLocked()
 	return nil
 }
 
@@ -902,13 +911,18 @@ func (s *SingleFileStore) flags() uint32 {
 // fileContent is all that a file has at one moment.
 type fileContent struct {
 	lsn           uint64
+	lastChecksum  uint64 // of the last transaction, or 0
 	graph         *graph.Graph
 	changeBatches []ChangeBatch
 	metadata      map[string][]byte
 }
 
 func (s *SingleFileStore) content() fileContent {
-	return fileContent{s.lsn, s.g, s.changeBatches, s.metadata}
+	checksum := s.lastChecksum
+	if s.log == nil {
+		checksum = 0 // without a log, nobody needs it
+	}
+	return fileContent{s.lsn, checksum, s.g, s.changeBatches, s.metadata}
 }
 
 func (c fileContent) encode(flags uint32) []byte {
@@ -916,8 +930,13 @@ func (c fileContent) encode(flags uint32) []byte {
 	if len(c.changeBatches) > 0 {
 		data = append(data, encodeSingleFrame(singleChangeSnapshotKind, c.lsn, encodeChangeSnapshot(c.changeBatches))...)
 	}
-	for _, key := range slices.Sorted(maps.Keys(c.metadata)) {
-		data = append(data, encodeSingleFrame(singleMetadataKind, c.lsn, encodeSingleMetadata(key, c.metadata[key]))...)
+	metadata := c.metadata
+	if c.lastChecksum != 0 {
+		metadata = maps.Clone(metadata)
+		metadata[lastCommitMetadata] = encodeLastCommit(c.lsn, c.lastChecksum)
+	}
+	for _, key := range slices.Sorted(maps.Keys(metadata)) {
+		data = append(data, encodeSingleFrame(singleMetadataKind, c.lsn, encodeSingleMetadata(key, metadata[key]))...)
 	}
 	return data
 }
@@ -1170,5 +1189,9 @@ func (s *SingleFileStore) Close() error {
 	_ = syscall.Flock(int(s.f.Fd()), syscall.LOCK_UN)
 	err := s.f.Close()
 	s.f = nil
+	if s.log != nil {
+		s.log.close()
+		s.log = nil
+	}
 	return err
 }

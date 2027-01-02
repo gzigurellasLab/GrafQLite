@@ -44,7 +44,7 @@ func (l *commonLog) open(i int) {
 	}
 	l.t.Cleanup(func() { _ = store.Close() })
 	l.stores[i] = store
-	noError(l.t, store.ReplicateWith("", l.propose, func(f Foreign) {
+	noError(l.t, store.ReplicateWith("copies", l.propose, func(f Foreign) {
 		if f.Metadata {
 			l.changed[i]++
 		}

@@ -195,6 +195,7 @@ func openWithBackend(ds storeBackend, store schemaStore) (*DB, error) {
 	}
 	if file, ok := ds.(*storage.SingleFileStore); ok {
 		file.RemoveChanges(database.obsoleteChanges)
+		file.LimitLog(cypher.LogFileSize, obsoleteLog)
 	}
 	database.info.Store(&info)
 	database.setSchema(schema.schemaState)
