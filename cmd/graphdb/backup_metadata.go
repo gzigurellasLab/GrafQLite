@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
+	"github.com/neo4j/neo4j-go-driver/v6/neo4j"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
@@ -57,7 +57,7 @@ type serverAccess struct {
 	users, members, rules [][]any
 }
 
-func readAccess(ctx context.Context, driver neo4j.DriverWithContext) (*serverAccess, error) {
+func readAccess(ctx context.Context, driver neo4j.Driver) (*serverAccess, error) {
 	var access serverAccess
 	ask := func(query string) (rows [][]any, err error) {
 		result, err := neo4j.ExecuteQuery(ctx, driver, query, nil, neo4j.EagerResultTransformer,
@@ -96,7 +96,7 @@ func readAccess(ctx context.Context, driver neo4j.DriverWithContext) (*serverAcc
 }
 
 // add writes the commands that create the users and roles into an archive.
-func (m *backupMetadata) add(ctx context.Context, servers []neo4j.DriverWithContext, database, archive string) error {
+func (m *backupMetadata) add(ctx context.Context, servers []neo4j.Driver, database, archive string) error {
 	if !m.users && !m.roles && m.given || strings.EqualFold(database, "system") {
 		return nil
 	}

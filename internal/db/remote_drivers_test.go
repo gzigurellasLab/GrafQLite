@@ -5,14 +5,14 @@ import (
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
-	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
+	"github.com/neo4j/neo4j-go-driver/v6/neo4j/config"
 )
 
 func TestSettingsOfRemoteConnections(t *testing.T) {
 	const prefix = "dbms.routing.driver.connection."
 	check := func(name string, options map[string]any, connect, lifetime, acquisition, idle time.Duration, most int) {
 		t.Helper()
-		var config neo4j.Config
+		var config config.Config
 		remoteDriverConfig(options)(&config)
 		got := []any{config.SocketConnectTimeout, config.MaxConnectionLifetime, config.ConnectionAcquisitionTimeout, config.ConnectionLivenessCheckTimeout, config.MaxConnectionPoolSize}
 		for i, want := range []any{connect, lifetime, acquisition, idle, most} {

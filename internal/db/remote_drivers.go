@@ -7,7 +7,8 @@ import (
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
-	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
+	"github.com/neo4j/neo4j-go-driver/v6/neo4j"
+	"github.com/neo4j/neo4j-go-driver/v6/neo4j/config"
 )
 
 // remoteDriverLife is how long a driver without queries keeps its connections.
@@ -22,7 +23,7 @@ type remoteDrivers struct {
 }
 
 type remoteDriver struct {
-	neo4j.DriverWithContext
+	neo4j.Driver
 	users int // the transactions that have it now
 	uses  int // all until now
 	idle  *time.Timer
@@ -30,7 +31,7 @@ type remoteDriver struct {
 
 // take returns the driver for an alias, and a function that gives it back. The
 // password of the alias is not needed any more.
-func (d *remoteDrivers) take(alias remoteAlias, bearerToken string) (neo4j.DriverWithContext, func(), error) {
+func (d *remoteDrivers) take(alias remoteAlias, bearerToken string) (neo4j.Driver, func(), error) {
 	key := remoteDriverKey(alias, bearerToken)
 	auth := remoteAliasAuth(alias, bearerToken)
 	clear(alias.Password)
@@ -38,11 +39,11 @@ func (d *remoteDrivers) take(alias remoteAlias, bearerToken string) (neo4j.Drive
 	defer d.mu.Unlock()
 	one := d.open[key]
 	if one == nil {
-		driver, err := neo4j.NewDriverWithContext(alias.URI, auth, remoteDriverConfig(alias.Driver))
+		driver, err := neo4j.NewDriver(alias.URI, auth, remoteDriverConfig(alias.Driver))
 		if err != nil {
 			return nil, nil, err
 		}
-		one = &remoteDriver{DriverWithContext: driver}
+		one = &remoteDriver{Driver: driver}
 		if d.open == nil {
 			d.open = map[[sha256.Size]byte]*remoteDriver{}
 		}
@@ -108,7 +109,7 @@ func remoteDriverKey(alias remoteAlias, bearerToken string) [sha256.Size]byte {
 
 // connect returns a driver for the alias, and a function for its end. Only the
 // connections of aliases are kept.
-func (alias remoteAlias) connect(bearerToken string) (neo4j.DriverWithContext, func(), error) {
+func (alias remoteAlias) connect(bearerToken string) (neo4j.Driver, func(), error) {
 	if err := alias.checkForwarding(bearerToken); err != nil {
 		clear(alias.Password)
 		return nil, nil, err
@@ -118,7 +119,7 @@ func (alias remoteAlias) connect(bearerToken string) (neo4j.DriverWithContext, f
 	}
 	auth := remoteAliasAuth(alias, bearerToken)
 	clear(alias.Password)
-	driver, err := neo4j.NewDriverWithContext(alias.URI, auth, remoteDriverConfig(alias.Driver))
+	driver, err := neo4j.NewDriver(alias.URI, auth, remoteDriverConfig(alias.Driver))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -127,7 +128,7 @@ func (alias remoteAlias) connect(bearerToken string) (neo4j.DriverWithContext, f
 
 // useSettings takes what the DRIVER options of an alias do not say from the
 // settings of the server.
-func useSettings(config *neo4j.Config) {
+func useSettings(config *config.Config) {
 	settings := cypher.RemoteConnectionSettings()
 	config.SocketConnectTimeout = settings.ConnectTimeout
 	config.MaxConnectionLifetime = settings.Lifetime

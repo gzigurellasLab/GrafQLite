@@ -163,3 +163,23 @@ func TestTimeZonesOfRemoteDatabases(t *testing.T) {
 		}
 	}
 }
+
+// Vectors and UUIDs keep their types on the way to another server and back.
+func TestVectorsAndUUIDsOfRemoteDatabases(t *testing.T) {
+	_, run := remoteFilms(t)
+	values := map[string]string{"uuid('550e8400-e29b-41d4-a716-446655440000')": "UUID NOT NULL"}
+	for _, coordinates := range []string{"INTEGER8", "INTEGER16", "INTEGER32", "INTEGER", "FLOAT32", "FLOAT"} {
+		values["vector([1, -2, 3], 3, "+coordinates+")"] = "VECTOR<" + coordinates + " NOT NULL>(3) NOT NULL"
+	}
+	for value, kind := range values {
+		for _, query := range []string{
+			"CALL () { USE films.far RETURN " + value + " AS v } RETURN valueType(v) AS kind, v = " + value + " AS same",
+			"WITH " + value + " AS v CALL (v) { USE films.far RETURN valueType(v) AS kind, v = " + value + " AS same } RETURN kind, same",
+			"WITH [{v: " + value + "}] AS l CALL (l) { USE films.far RETURN l AS back } RETURN valueType(back[0].v) AS kind, back[0].v = " + value + " AS same",
+		} {
+			if got, want := run("films", "CYPHER 25 "+query), kind+" true"; got != want {
+				t.Errorf("%s: %s, want %s", query, got, want)
+			}
+		}
+	}
+}

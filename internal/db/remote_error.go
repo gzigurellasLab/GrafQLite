@@ -8,7 +8,7 @@ import (
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
-	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
+	"github.com/neo4j/neo4j-go-driver/v6/neo4j"
 )
 
 // RemoteError is an error of a query on another server, as that server
@@ -54,11 +54,19 @@ func remoteStatus(err *neo4j.Neo4jError) *gqlstatus.Status {
 	}
 }
 
+// unknownVector ends the error of a server that does not know how a vector is
+// sent, such as Neo4j 5.
+const unknownVector = "Unexpected struct tag: 0x56"
+
 // remoteError describes an error that the driver returned for a query on
 // another server.
 func remoteError(err error) error {
 	var failure *neo4j.Neo4jError
 	if errors.As(err, &failure) {
+		if strings.HasSuffix(failure.Msg, unknownVector) {
+			return NewCommandError("Neo.ClientError.Statement.TypeError",
+				"The other server does not support vectors. Pass a list of numbers, for example with `toFloatList()`.", nil)
+		}
 		return &RemoteError{failure}
 	}
 	return err
