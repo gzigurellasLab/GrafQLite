@@ -4581,6 +4581,7 @@ func mergeBoundNodeIntoFollowingRelationshipMatch(clauses []Clause) []Clause {
 		}
 		firstPattern, secondPattern := first.Patterns[0], second.Patterns[0]
 		if len(firstPattern.Elements) != 1 || len(secondPattern.Elements) != 3 ||
+			firstPattern.Prefix != nil || firstPattern.Quantified != nil || firstPattern.Where != nil ||
 			firstPattern.PathVar != "" || firstPattern.PathMode != "" || firstPattern.PathSelector != "" ||
 			secondPattern.Prefix != nil || secondPattern.Quantified != nil || secondPattern.Where != nil {
 			index++
