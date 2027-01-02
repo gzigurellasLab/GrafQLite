@@ -151,10 +151,11 @@ const usageText = `usage:
 	                [--delimiter CHAR] [--array-delimiter CHAR] [--vector-delimiter CHAR]
 	                [--quote CHAR] [--id-type string|integer|actual] [--trim-strings]
 	                [--ignore-empty-strings] [--ignore-extra-columns] [--legacy-style-quoting]
-	                [--multiline-fields] [--auto-skip-subsequent-headers] [--overwrite-destination]
+	                [--multiline-fields true|false|FILE[,FILE]...] [--auto-skip-subsequent-headers] [--overwrite-destination]
 	                [--skip-duplicate-nodes] [--skip-bad-relationships] [--bad-tolerance N]
 	                [--report-file FILE] [--skip-bad-entries-logging]
 	                [--path-pattern-style regex|glob|none] [--schema FILE] [--dry-run]
+	                [--additional-config FILE] [--expand-commands] [@ARGUMENTS-FILE]
 	                         make a database from CSV files
 	gql mcp   <file.db>
 	gql memory-mcp             serve curated GrafQLite memory tools over Bolt (env-configured)
