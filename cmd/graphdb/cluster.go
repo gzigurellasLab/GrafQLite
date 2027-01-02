@@ -64,6 +64,7 @@ func clusterConfig(root string, options *serveOptions) (cluster.Config, error) {
 		DefaultPrimaries:   number(cypher.InitialPrimariesSetting),
 		DefaultSecondaries: number(cypher.InitialSecondariesSetting),
 		EnableServers:      strings.EqualFold(text(cypher.InitialEnableServersSetting), "true"),
+		BalanceLeaders:     true,
 		ServerOptions:      map[string]any{"modeConstraint": text(cypher.InitialModeSetting)},
 		Endpoints: func(ctx context.Context) ([]string, error) {
 			return findServers(ctx, net.DefaultResolver, strings.ToUpper(text(cypher.ClusterResolverSetting)), cypher.SettingList(cypher.ClusterEndpointsSetting))

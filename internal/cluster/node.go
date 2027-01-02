@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/consensus"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
@@ -48,6 +49,9 @@ type Config struct {
 	DefaultPrimaries, DefaultSecondaries int
 	// EnableServers lets servers that join later get databases at once.
 	EnableServers bool
+	// BalanceLeaders lets this server pass the writes of databases on, as the
+	// settings say. Otherwise, it only does when it has to leave.
+	BalanceLeaders bool
 	// ServerOptions are those of ENABLE SERVER, for this server when it joins.
 	ServerOptions map[string]any
 	Version       string
@@ -181,6 +185,9 @@ func (n *Node) Start() {
 	n.running.Go(n.findEndpoints)
 	n.running.Go(func() { n.every(1, nil, n.askPeers) })
 	n.running.Go(func() { n.every(1, n.changed, n.readCatalogs) })
+	if config.BalanceLeaders {
+		n.running.Go(func() { n.every(balancePolls, nil, n.balanceLeaders) })
+	}
 	n.running.Go(func() { n.every(1, n.wake, func() { n.report(n.step()) }) })
 }
 
@@ -534,7 +541,9 @@ func (n *Node) ownCopy(id string) (copyStatus, bool) {
 	}
 	state := one.database.CopyState()
 	state.Online = one.visible.Load()
-	return one.member.status(state), true
+	status := one.member.status(state)
+	status.ReadOnly = cypher.ReadOnlyBySettings(one.name)
+	return status, true
 }
 
 func (n *Node) notePeer(other status) {

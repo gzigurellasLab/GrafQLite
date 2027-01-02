@@ -33,6 +33,8 @@ const (
 	InitialModeSetting             = "initial.server.mode_constraint"
 	InitialAllowedDatabasesSetting = "initial.server.allowed_databases"
 	InitialDeniedDatabasesSetting  = "initial.server.denied_databases"
+	balancingSetting               = "dbms.cluster.raft.leader_transfer.balancing_strategy"
+	leaderTagSetting               = "db.cluster.raft.leader_transfer.priority_tag"
 	// ClusterPolicySettings is how the names of the settings begin that encrypt
 	// the connections between the servers of a cluster.
 	ClusterPolicySettings = "dbms.ssl.policy.cluster."
@@ -63,6 +65,21 @@ var (
 // RoutingTimeout is how long a server waits for a connection with another one
 // to which it passes a transaction. Zero means that there is no limit.
 func RoutingTimeout() time.Duration { return durationSetting(RoutingTimeoutSetting) }
+
+// BalancesLeaders reports whether the servers of a cluster share the databases
+// whose writes they take evenly.
+func BalancesLeaders() bool {
+	return strings.EqualFold(settingNamed(balancingSetting).current(), "EQUAL_BALANCING")
+}
+
+// LeaderTag returns the tag of the servers that should take the writes of a
+// database, or "" for any.
+func LeaderTag(database string) string {
+	if own := settingNamed(leaderTagSetting + "." + database); own != nil {
+		return own.current()
+	}
+	return settingNamed(leaderTagSetting).current()
+}
 
 // serviceAccount is where Kubernetes puts files for the programs in a pod.
 const serviceAccount = "/var/run/secrets/kubernetes.io/serviceaccount/"
@@ -136,6 +153,10 @@ var clusterSettings = []setting{
 		description: "The labels that the services of the servers have, such as app=grafqlite."},
 	{name: KubernetesSettings + "discovery.service_port_name", value: "transaction", valid: aText, used: true,
 		description: "The name of the cluster port in the services."},
+	{name: balancingSetting, value: "EQUAL_BALANCING", valid: oneOf("NO_BALANCING", "EQUAL_BALANCING"), used: true,
+		description: "Whether the servers of a cluster share the databases whose writes they take evenly (EQUAL_BALANCING)."},
+	{name: leaderTagSetting, valid: aText, used: true,
+		description: "The tag of the servers that should take the writes of databases, before all others. " + leaderTagSetting + ".<database> counts for one database."},
 	{name: InitialPrimariesSetting, value: "1", valid: anIntegerBetween(1, 11), used: true,
 		description: "The number of primaries, in a new cluster, of a database whose creation does not say it."},
 	{name: InitialSecondariesSetting, value: "0", valid: anIntegerBetween(0, 20), used: true,
