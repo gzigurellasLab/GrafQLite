@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/boltserver"
 	"github.com/gzigurellasLab/GrafQLite/internal/cluster"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
@@ -81,6 +83,9 @@ func clusterConfig(root string, options *serveOptions) (cluster.Config, error) {
 	if inKubernetes() {
 		config.Endpoints = kubernetesOfSettings().findServers
 	}
+	if strings.EqualFold(text(cypher.RoutingSetting), "true") {
+		config.RoutingAddress = address(cypher.RoutingAdvertisedSetting, cypher.DefaultAdvertisedSetting, "7688")
+	}
 	var err error
 	policy := clusterPolicyOfSettings()
 	if policy != nil {
@@ -89,6 +94,7 @@ func clusterConfig(root string, options *serveOptions) (cluster.Config, error) {
 			return config, fmt.Errorf("the policy for encryption in the cluster: %w", err)
 		}
 		options.reloads = append(options.reloads, reload)
+		options.clusterTLS = config.TLS
 	}
 	if config.ClusterListener, err = net.Listen("tcp", address(cypher.ClusterListenSetting, cypher.DefaultListenSetting, "6000")); err != nil {
 		return config, err
@@ -102,6 +108,28 @@ func clusterConfig(root string, options *serveOptions) (cluster.Config, error) {
 		fmt.Fprintln(os.Stderr, "gql: the connections between the servers of the cluster are not encrypted, and whoever reaches the cluster ports can read and change all databases")
 	}
 	return config, nil
+}
+
+// serveRelays lets the servers of the cluster pass transactions to each other,
+// unless the settings forbid it.
+func serveRelays(srv *boltserver.Server, options *serveOptions) error {
+	if enabled, _ := cypher.SettingAtStartup(cypher.RoutingSetting); !strings.EqualFold(enabled, "true") {
+		return nil
+	}
+	listener, err := net.Listen("tcp", address(cypher.RoutingListenSetting, cypher.DefaultListenSetting, "7688"))
+	if err != nil {
+		return err
+	}
+	if options.clusterTLS != nil {
+		listener = tls.NewListener(listener, options.clusterTLS)
+	}
+	srv.RelayTo(options.clusterTLS, cypher.RoutingTimeout())
+	go func() {
+		if err := srv.ServeRelays(listener); err != nil {
+			fmt.Fprintln(os.Stderr, "gql: transactions of other servers:", err)
+		}
+	}()
+	return nil
 }
 
 // address returns an address from the settings. Another setting has the host if

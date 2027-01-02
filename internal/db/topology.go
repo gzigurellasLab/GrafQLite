@@ -48,6 +48,7 @@ type ManagedServer struct {
 	// Where the other servers of a cluster reach this one.
 	ClusterAddress string `json:"clusterAddress,omitempty"`
 	RaftAddress    string `json:"raftAddress,omitempty"`
+	RoutingAddress string `json:"routingAddress,omitempty"`
 	Version        string `json:"version,omitempty"`
 }
 

@@ -3,6 +3,7 @@ package db
 import (
 	"cmp"
 	"maps"
+	"net"
 	"slices"
 	"strings"
 	"time"
@@ -129,7 +130,8 @@ func (m *Manager) SystemStatuses(databases []DatabaseStatus) []DatabaseStatus {
 // clusterRoutingTable returns where clients write to, read from, and ask for
 // the next table.
 func (m *Manager) clusterRoutingTable(name, clientAddress string) ([]map[string]any, error) {
-	settings := cypher.CurrentRoutingSettings()
+	host, _, _ := net.SplitHostPort(clientAddress)
+	settings := cypher.CurrentRoutingSettings(host)
 	if settings.ByServer {
 		own := []any{clientAddress}
 		return []map[string]any{{"role": "ROUTE", "addresses": own}, {"role": "READ", "addresses": own}, {"role": "WRITE", "addresses": own}}, nil
@@ -193,6 +195,36 @@ func anyValues(values []string) []any {
 }
 
 // showClusterServersLocked is the table of SHOW SERVERS YIELD *.
+// RelayTarget returns where the server waits that can run a transaction on a
+// database, or "" if this one can, or if no server is known that can.
+func (m *Manager) RelayTarget(name string, write bool) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	group, id := m.topology.System, CatalogCopy
+	if !strings.EqualFold(name, "system") {
+		if group = m.topology.Databases[m.resolveNameLocked(m.foldNameLocked(name))]; group == nil {
+			return ""
+		}
+		id = group.ID
+	}
+	if group == nil {
+		return ""
+	}
+	can := func(server string) bool {
+		state, has := m.cluster.copyOn(server, id)
+		return has && (write && state.Leads || !write && state.Online)
+	}
+	if can(m.cluster.server) {
+		return ""
+	}
+	for _, member := range group.Members {
+		if can(member.Server) {
+			return m.topology.server(member.Server).RoutingAddress
+		}
+	}
+	return ""
+}
+
 func (m *Manager) showClusterServersLocked() *cypher.Result {
 	result := &cypher.Result{Columns: []string{
 		"serverId", "name", "address", "httpAddress", "httpsAddress", "state", "health", "hosting", "requestedHosting", "tags",

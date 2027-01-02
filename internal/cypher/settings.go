@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,6 +61,7 @@ const (
 	azureSuffixSetting      = "dbms.integrations.cloud_storage.azb.blob_endpoint_suffix"
 	azureAuthoritySetting   = "dbms.integrations.cloud_storage.azb.authority_endpoint"
 	defaultRouterSetting    = "dbms.routing.default_router"
+	clientRoutingSetting    = "dbms.routing.client_side.enforce_for_domains"
 	readsOnPrimariesSetting = "dbms.routing.reads_on_primaries_enabled"
 	readsOnWritersSetting   = "dbms.routing.reads_on_writers_enabled"
 	routingTimeSetting      = "dbms.routing_ttl"
@@ -204,6 +206,8 @@ var generalSettings = []setting{
 		description: "How long CALL { ... } IN TRANSACTIONS ON ERROR RETRY tries a batch again if the query gives no time."},
 	{name: defaultRouterSetting, value: "CLIENT", valid: oneOf("SERVER", "CLIENT"), used: true,
 		description: "Who finds the server for a query in a cluster: the driver of a client, or the server that the client has chosen."},
+	{name: clientRoutingSetting, valid: someTexts, dynamic: true, used: true,
+		description: "The names of the server, separated by commas, for which the driver finds the server for a query even if " + defaultRouterSetting + " is SERVER. A * stands for any characters."},
 	{name: readsOnPrimariesSetting, value: "true", valid: aBoolean, dynamic: true, used: true,
 		description: "Whether drivers also read from the primaries of a database that do not take its writes. Without secondaries, they always do."},
 	{name: readsOnWritersSetting, value: "false", valid: aBoolean, dynamic: true, used: true,
@@ -395,9 +399,15 @@ type RoutingSettings struct {
 	ByServer, ReadsOnPrimaries, ReadsOnWriters bool
 }
 
-func CurrentRoutingSettings() RoutingSettings {
+// CurrentRoutingSettings returns what holds for a client that has reached the
+// server at a host.
+func CurrentRoutingSettings(host string) RoutingSettings {
+	byClient := slices.ContainsFunc(namesIn(settingNamed(clientRoutingSetting).current()), func(domain string) bool {
+		matches, _ := path.Match(strings.ToLower(domain), strings.ToLower(host))
+		return matches
+	})
 	return RoutingSettings{
-		ByServer:         strings.EqualFold(settingNamed(defaultRouterSetting).current(), "SERVER"),
+		ByServer:         !byClient && strings.EqualFold(settingNamed(defaultRouterSetting).current(), "SERVER"),
 		ReadsOnPrimaries: strings.EqualFold(settingNamed(readsOnPrimariesSetting).current(), "true"),
 		ReadsOnWriters:   strings.EqualFold(settingNamed(readsOnWritersSetting).current(), "true"),
 	}

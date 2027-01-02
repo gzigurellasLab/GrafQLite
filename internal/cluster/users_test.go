@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
 
@@ -13,7 +14,7 @@ import (
 // serveBolt gives each server a Bolt port. The password of the user neo4j is
 // password0 for the first server, password1 for the second, and so on.
 func (s *testServers) serveBolt() {
-	s.ports = make([]net.Listener, len(s.nodes))
+	s.ports, s.relays = make([]net.Listener, len(s.nodes)), make([]net.Listener, len(s.nodes))
 	s.prepare = func(i int, node *Node) {
 		server := boltserver.NewServerWithManagerAndAuth(node.Manager(), "test", "neo4j", "password"+string(rune('0'+i)))
 		if s.withoutUsers {
@@ -23,7 +24,14 @@ func (s *testServers) serveBolt() {
 		if err != nil {
 			s.t.Fatal(err)
 		}
+		relays, err := net.Listen("tcp", s.addresses[i].Routing)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		server.RelayTo(nil, 5*time.Second)
 		go func() { _ = server.Serve(listener) }()
+		go func() { _ = server.ServeRelays(relays) }()
+		s.relays[i] = relays
 		s.ports[i] = listener
 	}
 	for i := range s.addresses {

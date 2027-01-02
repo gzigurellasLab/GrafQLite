@@ -26,6 +26,7 @@ type serveOptions struct {
 	defaultLanguage            string
 	settings                   []string       // NAME=VALUE
 	reloads                    []func() error // for dbms.security.reloadTLS()
+	clusterTLS                 *tls.Config    // for connections with other servers of the cluster
 }
 
 func parseServeOptions(args []string) (serveOptions, error) {

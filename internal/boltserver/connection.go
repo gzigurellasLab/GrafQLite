@@ -16,7 +16,10 @@ import (
 
 // serveConn owns the protocol lifecycle for one client connection. Message-specific work is delegated to the existing
 // query and streaming helpers so the network loop remains a small dispatcher.
-func (s *Server) serveConn(conn net.Conn) {
+func (s *Server) serveConn(conn net.Conn) { s.serve(conn, false) }
+
+// serve serves a client, or with relayed another server of the cluster.
+func (s *Server) serve(conn net.Conn, relayed bool) {
 	defer conn.Close()
 	loginTimeout := s.loginTimeout
 	if loginTimeout == 0 {
@@ -33,6 +36,7 @@ func (s *Server) serveConn(conn net.Conn) {
 		connector:     "bolt",
 		serverAddress: conn.LocalAddr().String(),
 		clientAddress: conn.RemoteAddr().String(),
+		relayed:       relayed,
 	}
 	cs.database = s.homeDatabase(cs)
 	defer s.unregisterConnection(cs.connectionID)
@@ -40,6 +44,7 @@ func (s *Server) serveConn(conn net.Conn) {
 		if cs.remoteTxn != nil {
 			_ = cs.remoteTxn.Rollback()
 		}
+		cs.relay.close()
 		s.releaseGraph(cs)
 		cs.closeTransaction()
 		cs.clearResults()
@@ -72,7 +77,7 @@ func (s *Server) serveConn(conn net.Conn) {
 			s.sendFailure(w, cs, "Neo.ClientError.Request.Invalid", "Bolt message must be a PackStream structure")
 			continue
 		}
-		if !s.dispatchMessage(w, cs, ps) {
+		if !s.dispatchMessage(w, cs, ps, msg) {
 			return
 		}
 		if now := cs.authenticated(); now != loggedIn {
@@ -105,6 +110,8 @@ func (cs *connState) state() string {
 		return stateNegotiation
 	case !cs.authenticated():
 		return stateAuthentication
+	case cs.relay.active():
+		return cs.relay.state
 	case cs.inTransaction():
 		return stateInTransaction
 	case len(cs.results) != 0:
@@ -141,7 +148,7 @@ var messageTypes = map[byte]messageType{
 }
 
 // dispatchMessage handles one decoded Bolt message. It returns false when the connection should close.
-func (s *Server) dispatchMessage(w *bufio.Writer, cs *connState, ps *bolt.PackStruct) bool {
+func (s *Server) dispatchMessage(w *bufio.Writer, cs *connState, ps *bolt.PackStruct, raw []byte) bool {
 	if ps.Tag == msgGoodbye {
 		return false
 	}
@@ -162,6 +169,9 @@ func (s *Server) dispatchMessage(w *bufio.Writer, cs *connState, ps *bolt.PackSt
 	}
 	if len(ps.Fields) != message.fields {
 		s.sendFailure(w, cs, "Neo.ClientError.Request.InvalidFormat", fmt.Sprintf("Illegal struct size: Expected struct to be %d fields but got %d", message.fields, len(ps.Fields)))
+		return true
+	}
+	if s.relayMessage(w, cs, ps, raw) {
 		return true
 	}
 	switch ps.Tag {

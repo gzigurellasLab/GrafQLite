@@ -75,28 +75,42 @@ func administrationCommand(query string) (string, bool) {
 		showIndexQueryRE.MatchString(text) || showConstraintQueryRE.MatchString(text) {
 		return "", false
 	}
+	return text, systemCommand(text) || adminQueryRE.MatchString(text)
+}
+
+// forSystem tells whether a query is a command for the catalogs.
+func forSystem(query string) bool {
+	text, err := cypher.StripComments(query)
+	if err != nil {
+		return false
+	}
+	prefix, text, _ := cypher.SplitPrefix(text)
+	return !prefix.Explain && systemCommand(strings.TrimSpace(cypher.CanonicalShowCommand(text, "")))
+}
+
+func systemCommand(text string) bool {
 	if command, err := cypher.ParseShowAccess(text); command != nil || err != nil {
-		return text, true
+		return true
 	}
 	if command, err := cypher.ParseUserCommand(text); command != nil || err != nil {
-		return text, true
+		return true
 	}
 	if command, err := cypher.ParseRoleCommand(text); command != nil || err != nil {
-		return text, true
+		return true
 	}
 	if command, err := cypher.ParseAuthRuleCommand(text); command != nil || err != nil {
-		return text, true
+		return true
 	}
 	if command, err := cypher.ParsePrivilegeCommand(text); command != nil || err != nil {
-		return text, true
+		return true
 	}
 	if command, err := cypher.ParseDatabaseCommand(text); command != nil || err != nil {
-		return text, true
+		return true
 	}
 	if command, err := cypher.ParseServerCommand(text); command != nil || err != nil {
-		return text, true
+		return true
 	}
-	return text, adminQueryRE.MatchString(text)
+	return false
 }
 
 func transactionTypeError(next, previous string) error {
