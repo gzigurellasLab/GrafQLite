@@ -144,11 +144,12 @@ A field without text gives no property, and `""` gives an empty text.
 | `--ignore-empty-strings` | `""` gives no property |
 | `--ignore-extra-columns` | accept lines with more fields than the header |
 | `--legacy-style-quoting` | `\"` inside quotes stands for `"` |
-| `--multiline-fields` | accept fields in quotes with more than one line |
+| `--multiline-fields` | accept fields in quotes with more than one line; with a value such as `=people.csv,films.csv`, only in these files |
 | `--auto-skip-subsequent-headers` | leave out the header if a later file repeats it |
 | `--overwrite-destination` | replace the database, which nobody may use at that time |
 | `--schema FILE` | a file with commands for [indexes and constraints](#indexes-and-constraints-of-an-import) |
 | `--dry-run` | read all files and write nothing |
+| `--additional-config FILE` | a file with settings, such as `neo4j.conf`, for the default time zone and cloud storage; with `--expand-commands`, its commands run |
 | `--skip-duplicate-nodes` | leave out a node if another one before it has its id |
 | `--skip-bad-relationships` | leave out a relationship whose type, id, or node is missing |
 | `--bad-tolerance N` | end the import after more than `N` of these entries; -1, the default, allows all |
@@ -172,9 +173,12 @@ braces: `--nodes="header.csv,part-\d{1,3}.csv"`.
 A file can be compressed with gzip or be a zip archive with one file. It can also be in
 [cloud storage](serving.md#files-in-cloud-storage), such as `s3://bucket/people.csv`.
 
+`@FILE` stands for the arguments in a file. They have spaces or line ends between them,
+and can have quotes around them. `#` starts a comment.
+
 A character can also be `TAB`, `\t`, `\` with its decimal number, or `U+` with its
-hexadecimal number. Options of Neo4j about threads, memory, and the format of the
-files have no effect.
+hexadecimal number. Options of Neo4j about threads, memory, profiling, temporary
+files, and the format of the database have no effect.
 
 Any other mistake in a file ends the import, and the error has the line. The
 database is there only once all of it is written. The import needs memory for

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -28,9 +29,10 @@ type Options struct {
 
 	Delimiter, ArrayDelimiter, VectorDelimiter, Quote rune
 
-	IDType               string // string, integer, or actual
-	LegacyQuoting        bool   // \" and \\ inside quotes stand for " and \
-	MultilineFields      bool
+	IDType               string   // string, integer, or actual
+	LegacyQuoting        bool     // \" and \\ inside quotes stand for " and \
+	MultilineFields      bool     // in all files
+	MultilineFiles       []string // files with such fields, or patterns for them
 	TrimStrings          bool
 	IgnoreEmptyStrings   bool
 	IgnoreExtraColumns   bool
@@ -53,8 +55,11 @@ func DefaultOptions() Options {
 	return Options{Delimiter: ',', ArrayDelimiter: ';', VectorDelimiter: ';', Quote: '"', IDType: "string", PatternStyle: "regex", BadTolerance: -1, ReportFile: "import.report"}
 }
 
-func (o *Options) form() cypher.CSVForm {
-	return cypher.CSVForm{Delimiter: o.Delimiter, Quote: o.Quote, BackslashEscapes: o.LegacyQuoting, OneLine: !o.MultilineFields}
+// form says how a file is written. multiline has those with fields of more than
+// one line.
+func (o *Options) form(file string, multiline []string) cypher.CSVForm {
+	oneLine := !o.MultilineFields && !slices.Contains(multiline, file)
+	return cypher.CSVForm{Delimiter: o.Delimiter, Quote: o.Quote, BackslashEscapes: o.LegacyQuoting, OneLine: oneLine}
 }
 
 func (o *Options) check() error {
@@ -194,12 +199,16 @@ func (i *importer) read(source Source, nodes bool, add func(record) error) error
 	if err != nil {
 		return err
 	}
+	multiline, err := i.expand(i.MultilineFiles)
+	if err != nil {
+		return err
+	}
 	for _, path := range files {
 		file, err := open(path)
 		if err != nil {
 			return err
 		}
-		reader := cypher.NewCSVReader(file, path, i.form())
+		reader := cypher.NewCSVReader(file, path, i.form(path, multiline))
 		for first := true; err == nil; first = false {
 			var fields []any
 			if fields, err = reader.Read(); err != nil {

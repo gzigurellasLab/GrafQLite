@@ -262,6 +262,11 @@ func TestOptions(t *testing.T) {
 	lines.options.MultilineFields = true
 	lines.want(`0 :N id="1" name="a\nb"`, `1 :N id="2" name="c"`)
 
+	lines.options.MultilineFields, lines.options.MultilineFiles = false, []string{filepath.Join(filepath.Dir(lines.options.Nodes[0].Files[0]), `nodes\d.csv`)}
+	lines.want(`0 :N id="1" name="a\nb"`, `1 :N id="2" name="c"`)
+	lines.options.MultilineFiles[0] = lines.file("other.csv", "")
+	lines.wantError("more than one line")
+
 	extra := newTestImport(t).nodes("N", "id:ID,v\n1\n\n2,b,c\n")
 	extra.wantError("line 4: the line has 3 fields, but the header has 2")
 	extra.options.IgnoreExtraColumns = true

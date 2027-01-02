@@ -45,7 +45,7 @@ func cmdImport(args []string) {
 }
 
 // importFlags returns the options of gql import.
-func importFlags(o *bulkimport.Options) *flag.FlagSet {
+func importFlags(o *bulkimport.Options, settings *serveOptions) *flag.FlagSet {
 	flags := flag.NewFlagSet("import", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	sources := func(list *[]bulkimport.Source) func(string) error {
@@ -81,7 +81,13 @@ func importFlags(o *bulkimport.Options) *flag.FlagSet {
 	flags.BoolVar(&o.IgnoreEmptyStrings, "ignore-empty-strings", false, "")
 	flags.BoolVar(&o.IgnoreExtraColumns, "ignore-extra-columns", false, "")
 	flags.BoolVar(&o.LegacyQuoting, "legacy-style-quoting", false, "")
-	flags.BoolVar(&o.MultilineFields, "multiline-fields", false, "")
+	flags.Var(multilineFields{o}, "multiline-fields", "")
+	flags.Func("multiline-fields-format", "", func(text string) error {
+		if text != "v1" && text != "v2" {
+			return errors.New("the format is v1 or v2")
+		}
+		return nil // the value of --multiline-fields shows it
+	})
 	flags.BoolVar(&o.SkipRepeatedHeaders, "auto-skip-subsequent-headers", false, "")
 	flags.BoolVar(&o.OverwriteDestination, "overwrite-destination", false, "")
 	flags.BoolVar(&o.SkipDuplicateNodes, "skip-duplicate-nodes", false, "")
@@ -93,11 +99,13 @@ func importFlags(o *bulkimport.Options) *flag.FlagSet {
 	flags.BoolVar(&o.DryRun, "dry-run", false, "")
 	flags.Func("input-type", "", only("csv"))
 	flags.Func("input-encoding", "", only("UTF-8"))
+	flags.StringVar(&settings.configFile, "additional-config", "", "")
+	flags.BoolVar(&settings.expandCommands, "expand-commands", false, "")
 	// These say how Neo4j shall do its work.
-	for _, name := range []string{"normalize-types", "strict", "verbose"} {
+	for _, name := range []string{"normalize-types", "strict", "verbose", "profile"} {
 		flags.Bool(name, false, "")
 	}
-	for _, name := range []string{"threads", "read-buffer-size", "max-off-heap-memory", "high-parallel-io", "format"} {
+	for _, name := range []string{"threads", "read-buffer-size", "max-off-heap-memory", "high-parallel-io", "format", "temp-path", "profile-results-path"} {
 		flags.String(name, "", "")
 	}
 	return flags
@@ -105,7 +113,11 @@ func importFlags(o *bulkimport.Options) *flag.FlagSet {
 
 func importOptions(args []string) (path string, options bulkimport.Options, err error) {
 	options = bulkimport.DefaultOptions()
-	flags := importFlags(&options)
+	var settings serveOptions
+	flags := importFlags(&options, &settings)
+	if args, err = withArgumentFiles(args); err != nil {
+		return "", options, err
+	}
 	var paths []string
 	for len(args) > 0 {
 		if err := flags.Parse(args); err != nil {
@@ -118,7 +130,27 @@ func importOptions(args []string) (path string, options bulkimport.Options, err 
 	if len(paths) != 1 {
 		return "", options, fmt.Errorf("gql import full needs one file for the database, not %d", len(paths))
 	}
-	return paths[0], options, nil
+	if settings.configFile != "" {
+		err = settings.readConfigFile()
+	}
+	return paths[0], options, err
+}
+
+// multilineFields is the option for fields with more than one line: true, false,
+// or the files that have some.
+type multilineFields struct{ *bulkimport.Options }
+
+func (multilineFields) String() string   { return "" }
+func (multilineFields) IsBoolFlag() bool { return true }
+
+func (m multilineFields) Set(text string) error {
+	m.MultilineFields, m.MultilineFiles = false, nil
+	if value, err := strconv.ParseBool(text); err == nil {
+		m.MultilineFields = value
+	} else {
+		m.MultilineFiles = bulkimport.SplitFiles(text)
+	}
+	return nil
 }
 
 // importSource reads [NAME[:NAME]...=]FILE[,FILE]...

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/bulkimport"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
 
 func TestImportFull(t *testing.T) {
@@ -67,7 +68,7 @@ func TestImportOptions(t *testing.T) {
 		"--auto-skip-subsequent-headers", "--overwrite-destination",
 		"--skip-duplicate-nodes", "--skip-bad-relationships=true", "--bad-tolerance=7", "--report-file=r.txt", "--skip-bad-entries-logging",
 		"--normalize-types=false", "--strict", "--threads=4", "--read-buffer-size=4m", "--max-off-heap-memory=90%", "--high-parallel-io=on", "--format=block",
-		"--input-type=csv", "--input-encoding=utf-8", "--verbose", "x.gqlite"})
+		"--input-type=csv", "--temp-path=/tmp", "--profile", "--input-encoding=utf-8", "--verbose", "x.gqlite"})
 	want := bulkimport.Options{
 		Nodes: []bulkimport.Source{
 			{Files: []string{"a.csv"}}, {Names: []string{"A", "B"}, Files: []string{"/x/b=c.csv", "c.csv"}}, {Files: []string{"/x/a=b.csv"}}},
@@ -83,9 +84,19 @@ func TestImportOptions(t *testing.T) {
 	if _, options, err := importOptions([]string{"x.gqlite", `--delimiter=\t`}); err != nil || options.Delimiter != '\t' || options.ArrayDelimiter != ';' || options.Quote != '"' {
 		t.Errorf("got %+v, %v", options, err)
 	}
+	configuration := filepath.Join(t.TempDir(), "neo4j.conf")
+	if err := os.WriteFile(configuration, []byte("db.temporal.timezone=+05:00\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cypher.SetAtStartup("db.temporal.timezone=Z") })
+	_, options, err = importOptions([]string{"x.gqlite", "--multiline-fields=a.csv,b.csv", "--multiline-fields-format=v2", "--additional-config=" + configuration})
+	if zone, _ := cypher.SettingAtStartup("db.temporal.timezone"); err != nil || options.MultilineFields || !reflect.DeepEqual(options.MultilineFiles, []string{"a.csv", "b.csv"}) || zone != "+05:00" {
+		t.Errorf("got %+v, %v, time zone %s", options, err, zone)
+	}
 	for argument, want := range map[string]string{
 		"--delimiter=ab": `"ab" is not a character`, "--delimiter=": `"" is not a character`, "--quote=U+ZZZZ": "is not a character",
-		"--input-type=parquet": "only csv", "--input-encoding=latin1": "only UTF-8", "--nodes=A=": "has no files", "y.gqlite": "needs one file",
+		"--input-type=parquet": "only csv", "--input-encoding=latin1": "only UTF-8", "--nodes=A=": "has no files", "--multiline-fields-format=v3": "v1 or v2",
+		"--additional-config=/no/such/file": "no such file", "y.gqlite": "needs one file",
 	} {
 		if _, _, err := importOptions([]string{"x.gqlite", argument}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: got %v, want %q", argument, err, want)
