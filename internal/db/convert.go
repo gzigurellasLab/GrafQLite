@@ -174,6 +174,26 @@ func Replace(path, from string, allowed func(*DB) error) error {
 	return errors.Join(err, before.Close())
 }
 
+// Overwrite puts the database in the file from in the place of the one in path,
+// which can be damaged. Nobody may have it open.
+func Overwrite(path, from string) error {
+	release, err := storage.LockUnused(path)
+	if err != nil {
+		return err
+	}
+	release()
+	if before, err := Open(path); err == nil {
+		replicated := before.Replicated()
+		if err := before.Close(); err != nil {
+			return err
+		}
+		if replicated {
+			return fmt.Errorf("%s is the copy of a server in a cluster: restore to another file, and create a database from it", path)
+		}
+	}
+	return moveDatabaseFile(from, path)
+}
+
 func moveDatabaseFile(from, to string) error {
 	if err := os.Rename(from, to); err != nil {
 		return err

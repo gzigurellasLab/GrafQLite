@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
@@ -552,9 +553,20 @@ func (d *DB) archive() ([]byte, error) {
 // directory and validates the archive contents before returning. A database in
 // a single file is an archive too, if nobody has it open.
 func RestoreArchive(source, destination string) error {
+	return RestoreArchiveUntil(source, destination, storage.Until{})
+}
+
+// RestoreArchiveUntil is RestoreArchive for the state at a former time, which
+// only the archives of running databases have.
+func RestoreArchiveUntil(source, destination string, until storage.Until) error {
+	if until != (storage.Until{}) && !strings.HasSuffix(destination, ".gqlite") {
+		return errors.New("only a .gqlite file can have a former state")
+	}
 	if strings.HasSuffix(destination, ".gqlite") {
-		restore := storage.RestoreNativeArchive
-		if storage.IsSingleFile(source) {
+		restore := func(source, destination string) error {
+			return storage.RestoreNativeArchiveUntil(source, destination, until)
+		}
+		if storage.IsSingleFile(source) && until == (storage.Until{}) {
 			restore = storage.RestoreSingleFile
 		}
 		if err := restore(source, destination); err != nil {

@@ -13,7 +13,7 @@ complete usage text.
 | `gql stats PATH` | Print node/relationship counts, labels, and types |
 | `gql check PATH` | Validate storage and schema catalogs |
 | `gql backup PATH DEST` | Create a validated native copy or `.gqlb` archive |
-| `gql restore SOURCE DEST` | Restore a native file or `.gqlb` archive |
+| `gql restore SOURCE DEST` | Restore a native file, or [an archive or a chain of them](#backup-and-restore) |
 | `gql convert SOURCE DEST` | Copy between directory-backed and `.gqlite` formats |
 | `gql inspect-backup PATH` | Show [what archives contain](#backup-and-restore) |
 | `gql aggregate-backup --from-path PATH` | Make [one archive](#backup-and-restore) of a chain of them |
@@ -424,6 +424,26 @@ To restore a differential archive, leave those that it continues in the same
 directory. `gql restore` finds them, and applies the changes to the last full
 one. It needs less time if the full archive is not old.
 
+The source can also be a directory, which stands for its newest archive, or an
+address such as `s3://backups/films-2027-01-31T10-20-30.backup`, with the
+credentials as for `LOAD CSV`. The options are those of
+`neo4j-admin database restore`:
+
+```sh
+gql restore --from-path /backups --source-database films ./films.gqlite
+gql restore /backups/films-2027-01-31T10-20-30.backup ./films.gqlite \
+  --restore-until '2027-01-31 09:00:00'
+gql restore --from-path /backups/a.backup,/backups/b.backup --to-path-data ./data
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--from-path PATH` | the source, or several ones, separated by commas |
+| `--source-database NAME` | the database whose newest archive is wanted, if a directory has those of several ones |
+| `--restore-until END` | leave out the transactions from a time on, in UTC, or from the position of a transaction on, such as `123` |
+| `--overwrite-destination` | replace the file of a database that no program uses. Without it, the file must not exist |
+| `--to-path-data DIRECTORY` | where the databases get files with their names, in place of `DEST` |
+
 `gql inspect-backup` shows the archives in a directory, or a single one, with the
 same columns as `neo4j-admin backup inspect`: among others the time, whether it
 is full, and its first and last transaction. `gql backup --inspect-path PATH` does
@@ -470,7 +490,7 @@ Whoever may execute admin procedures in a database can read all of it this way. 
 full archive needs about two more copies of the database in the memory of the
 server while it runs, and the second one is smaller if it is compressed.
 
-Destinations must not already exist. Directory-backed databases contain their
+Directory-backed databases contain their
 snapshot, WAL segments, and schema catalogs together; back them up and restore
 them as a unit. See the [getting started guide](getting-started.md) for a
 short first-use walkthrough.

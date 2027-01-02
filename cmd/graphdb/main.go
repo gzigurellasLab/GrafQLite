@@ -7,7 +7,7 @@
 //	gql stats <file.db|file.gqlite>  print node/rel counts, labels, types
 //	gql check <file.db|file.gqlite>  validate storage and schema catalogs
 //	gql backup <source.db|source.gqlite> <dest.db|dest.gqlite|dest.gqlb> create a checkpointed backup copy
-//	gql restore <backup.gqlb|backup.gqlite> <file.db|file.gqlite> restore and validate a backup
+//	gql restore <archive|directory|backup.gqlite> <file.db|file.gqlite> restore and validate a backup
 //	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite> convert storage format
 //	gql inspect-backup <archive|directory> show what archives contain
 //	gql aggregate-backup --from-path <archive|directory> [<database>] make one archive of a chain
@@ -153,7 +153,9 @@ const usageText = `usage:
 	gql check <file.db|file.gqlite>
 	gql backup <source.db|source.gqlite> <dest.db|dest.gqlite|dest.gqlb>
 	gql backup --from <bolt://server:port>[,<bolt://server:port>...] --to-path <directory> [--user USER --password PASS] [--type FULL|DIFF|AUTO] [--compress | --compress=false] [--prefer-diff-as-parent] [--skip-empty-diffs] [--skip-backup-chain-validation] [<database>...]
-	gql restore <backup.gqlb|backup.gqlite> <file.db|file.gqlite>
+	gql restore <archive|directory|backup.gqlite> <file.db|file.gqlite> [--source-database NAME]
+	            [--restore-until TIME|TRANSACTION] [--overwrite-destination]
+	gql restore --from-path PATH[,PATH...] --to-path-data DIRECTORY
 	gql convert <source.db|source.gqlite> <destination.db|destination.gqlite>
 	gql inspect-backup <archive|directory> [--database NAME] [--latest-backup | --latest-chain] [--empty] [--format TABULAR|JSON]
 	gql aggregate-backup --from-path <archive|directory> [--keep-old-backup] [<database>]
@@ -363,23 +365,6 @@ func cmdBackup(args []string) {
 	}
 	_ = copy.Close()
 	fmt.Printf("backup OK: %s\n", args[1])
-}
-
-func cmdRestore(args []string) {
-	needExactArgs(args, 2)
-	if strings.HasSuffix(args[0], ".gqlite") && !strings.HasSuffix(args[1], ".gqlite") {
-		fatal(fmt.Errorf("native .gqlite restore requires a .gqlite destination; cross-format conversion is not supported"))
-	}
-	var err error
-	if strings.HasSuffix(args[0], ".gqlite") && strings.HasSuffix(args[1], ".gqlite") {
-		err = db.RestoreSingleFile(args[0], args[1])
-	} else {
-		err = db.RestoreArchive(args[0], args[1])
-	}
-	if err != nil {
-		fatal(err)
-	}
-	fmt.Printf("restore OK: %s\n", args[1])
 }
 
 func cmdConvert(args []string) {
