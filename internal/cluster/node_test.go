@@ -22,6 +22,7 @@ type testServers struct {
 	addresses []addresses
 	nodes     []*Node // nil for a stopped one
 	minimum   int
+	prepare   func(i int, node *Node) // before the start
 
 	primaries, secondaries int // of the default database
 }
@@ -61,7 +62,7 @@ func (s *testServers) start(i int) *Node {
 	}
 	own := s.addresses[i]
 	node, err := Open(Config{
-		Root: s.roots[i], ClusterAddress: own.Cluster, RaftAddress: own.Raft,
+		Root: s.roots[i], BoltAddress: own.Bolt, ClusterAddress: own.Cluster, RaftAddress: own.Raft,
 		ClusterListener: listen(own.Cluster), RaftListener: listen(own.Raft),
 		Endpoints: func(context.Context) ([]string, error) {
 			s.mu.Lock()
@@ -78,6 +79,10 @@ func (s *testServers) start(i int) *Node {
 		s.t.Fatal(err)
 	}
 	s.nodes[i] = node
+	if s.prepare != nil {
+		s.prepare(i, node)
+	}
+	node.Start()
 	return node
 }
 
@@ -85,7 +90,7 @@ func (s *testServers) start(i int) *Node {
 func (s *testServers) move(i int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.addresses[i] = addresses{Cluster: freeAddress(s.t), Raft: freeAddress(s.t)}
+	s.addresses[i] = addresses{Bolt: s.addresses[i].Bolt, Cluster: freeAddress(s.t), Raft: freeAddress(s.t)}
 }
 
 func (s *testServers) stop(i int) {

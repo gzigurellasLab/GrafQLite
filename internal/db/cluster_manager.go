@@ -2,10 +2,12 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 
 	"github.com/google/uuid"
 
@@ -69,13 +71,16 @@ type clusterMember struct {
 	mayWrite func() error
 	wake     chan struct{}
 	stop     context.CancelFunc
-	changed  func() // is called after other servers have changed the catalogs
-	failure  error  // of readCatalogs
+	changed  func()                // is called after other servers have changed the catalogs
+	failure  atomic.Pointer[error] // of readForeignCatalogs
+	entries  []*SharedEntry
 	// live tells whether a server answers. Without it, all do.
 	live func(server string) bool
 }
 
 func (c *clusterMember) isLive(server string) bool { return c.live == nil || c.live(server) }
+
+func (c *clusterMember) store() clusterStore { return clusterStore{singleFileSchemaStore{c.file}, c} }
 
 func (c *clusterMember) close() error {
 	if c.stop != nil {
@@ -91,8 +96,8 @@ type clusterStore struct {
 }
 
 func (s clusterStore) check() error {
-	if s.cluster.failure != nil {
-		return s.cluster.failure
+	if failure := s.cluster.failure.Load(); failure != nil {
+		return *failure
 	}
 	if s.cluster.mayWrite == nil {
 		return ErrNotLeader
@@ -104,21 +109,30 @@ func (s clusterStore) Save(name string, data []byte) error {
 	if err := s.check(); err != nil {
 		return err
 	}
-	return s.singleFileSchemaStore.Save(name, data)
+	return lateChange(s.singleFileSchemaStore.Save(name, data))
 }
 
 func (s clusterStore) Remove(name string) error {
 	if err := s.check(); err != nil {
 		return err
 	}
-	return s.singleFileSchemaStore.Remove(name)
+	return lateChange(s.singleFileSchemaStore.Remove(name))
 }
 
 func (s clusterStore) saveEntries(entries []schemaEntry) (bool, error) {
 	if err := s.check(); err != nil {
 		return true, err
 	}
-	return true, s.cluster.file.PutMetadataTogether(entries)
+	return true, lateChange(s.cluster.file.PutMetadataTogether(entries))
+}
+
+// lateChange is the error of a change by a new leader that has not read yet
+// what the last one wrote.
+func lateChange(err error) error {
+	if errors.Is(err, storage.ErrConflict) {
+		return ErrLeaderChanged
+	}
+	return err
 }
 
 // OpenClusterManager opens the catalogs of a server in a cluster. It opens no
@@ -133,7 +147,7 @@ func OpenClusterManager(root, server string) (*Manager, error) {
 	}
 	cluster := &clusterMember{server: server, file: file, wake: make(chan struct{}, 1)}
 	m := &Manager{root: root, dbs: map[string]*DB{}, failed: map[string]error{}, cluster: cluster}
-	m.catalogs = clusterStore{singleFileSchemaStore{file}, cluster}
+	m.catalogs = cluster.store()
 	if err := m.readCatalogsLocked(); err != nil {
 		_ = file.Close()
 		return nil, err
@@ -160,12 +174,21 @@ func (m *Manager) ReplicateCatalogs(propose func(command []byte) (any, error), m
 }
 
 func (m *Manager) readForeignCatalogs() {
-	m.mu.Lock()
 	version := m.cluster.file.SchemaVersion()
-	if m.cluster.failure = m.readCatalogsLocked(); m.cluster.failure == nil {
+	m.mu.Lock()
+	err := m.readCatalogsLocked()
+	m.mu.Unlock()
+	for _, entry := range m.cluster.entries {
+		if err == nil {
+			err = entry.read()
+		}
+	}
+	if err != nil {
+		m.cluster.failure.Store(&err)
+	} else {
+		m.cluster.failure.Store(nil)
 		m.cluster.file.SchemaIsRead(version)
 	}
-	m.mu.Unlock()
 	m.cluster.changed()
 }
 

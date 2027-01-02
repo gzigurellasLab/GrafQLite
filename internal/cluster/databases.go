@@ -182,6 +182,9 @@ func (n *Node) updateDatabases() error {
 	if catalogs.system == nil || !system.leads() {
 		return nil
 	}
+	if err := n.manager.SaveInitialEntries(); err != nil {
+		return err
+	}
 	if !catalogs.begun {
 		primaries := 0
 		for _, role := range system.group.Load().Members() {
