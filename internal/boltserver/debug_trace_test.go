@@ -126,7 +126,6 @@ func TestDebugQueryOfAnotherConnection(t *testing.T) {
 		ended := make(chan end, 1)
 		client := connect(user).NewSession(neo4j.SessionConfig{})
 		go func() {
-			defer client.Close()
 			params := map[string]any{"cypher.debug": map[string]any{"sessionId": session}}
 			result, err := client.Run("CYPHER debugSession=attach "+query, params, configure...)
 			var rows []string
@@ -136,6 +135,7 @@ func TestDebugQueryOfAnotherConnection(t *testing.T) {
 			if err == nil {
 				err = result.Err()
 			}
+			client.Close()
 			ended <- end{strings.Join(rows, " "), err}
 		}()
 		for range 500 {
