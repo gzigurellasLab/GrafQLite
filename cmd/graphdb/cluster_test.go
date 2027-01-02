@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"math/rand/v2"
@@ -12,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,7 +34,25 @@ type testProcess struct {
 	ports   [5]string // Bolt, cluster, Raft, routing, and HTTP
 	args    []string
 	command *exec.Cmd
-	output  bytes.Buffer
+	output  processOutput
+}
+
+// processOutput can be read while the process still writes.
+type processOutput struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (o *processOutput) Write(text []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.text.Write(text)
+}
+
+func (o *processOutput) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.text.String()
 }
 
 func newTestProcesses(t *testing.T, count int, settings ...string) []*testProcess {

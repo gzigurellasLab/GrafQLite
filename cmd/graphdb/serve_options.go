@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,8 @@ type serveOptions struct {
 	webPort, webListen         string
 	importDirectory            string
 	defaultLanguage            string
+	configFile                 string
+	expandCommands             bool           // that the file has
 	settings                   []string       // NAME=VALUE
 	reloads                    []func() error // for dbms.security.reloadTLS()
 	clusterTLS                 *tls.Config    // for connections with other servers of the cluster
@@ -42,6 +45,10 @@ func parseServeOptions(args []string) (serveOptions, error) {
 		flag := args[i]
 		if flag == "--web" {
 			options.web = true
+			continue
+		}
+		if flag == "--expand-commands" {
+			options.expandCommands = true
 			continue
 		}
 		value, known := values[flag]
@@ -73,7 +80,7 @@ func (o *serveOptions) flags() map[string]*string {
 		"--tls-cert": &o.certFile, "--tls-key": &o.keyFile,
 		"--web-port": &o.webPort, "--web-listen": &o.webListen,
 		"--import-dir": &o.importDirectory, "--default-language": &o.defaultLanguage,
-		"--setting": nil, // can be repeated
+		"--config": &o.configFile, "--setting": nil, // can be repeated
 	}
 }
 
@@ -139,8 +146,15 @@ func (o serveOptions) users() map[string]boltserver.User {
 // apply sets what the options say about the whole process.
 func (o *serveOptions) apply() error {
 	cypher.SetAuthEnabled(len(o.users()) != 0)
+	if o.configFile != "" {
+		if err := o.readConfigFile(); err != nil {
+			return err
+		}
+	}
 	for _, setting := range o.settings {
-		if err := cypher.SetAtStartup(setting); err != nil {
+		if name, _, _ := strings.Cut(setting, "="); cypher.UnusedSetting(strings.TrimSpace(name)) {
+			fmt.Fprintf(os.Stderr, "GrafQLite has no use for the setting %s and ignores it.\n", name)
+		} else if err := cypher.SetAtStartup(setting); err != nil {
 			return fmt.Errorf("--setting: %w", err)
 		}
 	}
@@ -158,6 +172,39 @@ func (o *serveOptions) apply() error {
 	}
 	return cypher.SetImportDirectory(o.importDirectory)
 }
+
+// readConfigFile uses the settings of a file such as neo4j.conf.
+func (o *serveOptions) readConfigFile() error {
+	assignments, err := readConfiguration(o.configFile, o.expandCommands)
+	if err != nil {
+		return err
+	}
+	strict := !slices.ContainsFunc(assignments, func(setting string) bool {
+		return strings.EqualFold(setting, strictValidation+"=false")
+	})
+	var ignored []string
+	for _, setting := range assignments {
+		name, _, _ := strings.Cut(setting, "=")
+		switch {
+		case strings.EqualFold(name, strictValidation):
+		case cypher.UnusedSetting(name) || !strict && !cypher.KnownSetting(name):
+			if !slices.Contains(ignored, name) {
+				ignored = append(ignored, name)
+			}
+		default:
+			if err := cypher.SetAtStartup(setting); err != nil {
+				return fmt.Errorf("%s: %w", o.configFile, err)
+			}
+		}
+	}
+	if ignored != nil {
+		fmt.Fprintf(os.Stderr, "GrafQLite has no use for these settings and ignores them: %s\n", strings.Join(ignored, ", "))
+	}
+	return nil
+}
+
+// strictValidation is the setting that refuses names that nobody knows.
+const strictValidation = "server.config.strict_validation.enabled"
 
 // reload reads the files with certificates again.
 func (o *serveOptions) reload() error {

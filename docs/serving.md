@@ -282,9 +282,26 @@ gql serve ./people.gqlite --setting db.transaction.timeout=30s \
 | `dbms.security.log_successful_authentication` | `true` | whether the [security log](#security-log) has the logins that succeed |
 
 `SHOW SETTINGS` lists them with their values. Those with `isDynamic` can also be
-changed with `CALL dbms.setConfigValue(name, value)` until the server stops. The
-server does not start with a setting that it does not know, or with one of the
-others that `SHOW SETTINGS` lists, unless it has its default value.
+changed with `CALL dbms.setConfigValue(name, value)` until the server stops.
+
+### The configuration file of Neo4j
+
+`--config` reads settings from a file, which can be the `neo4j.conf` that you have:
+
+```sh
+gql serve-root ./data --user neo4j --password 'use-a-secret' --config ./neo4j.conf
+```
+
+- Neo4j has settings for its Java machine, caches, and files. GrafQLite does not
+  need them. It ignores them and prints their names.
+- The server does not start with other settings that it does not support, as
+  limits, results, or the rights of users could be different from what you expect.
+- It does not start with a name that Neo4j does not have either, unless the file
+  has `server.config.strict_validation.enabled=false`.
+- With `--expand-commands`, a value such as `$(cat /run/secrets/ldap)` is what the
+  command prints. Only the owner may be able to write the file, and only the owner
+  and the group may be able to read it.
+- Relative paths start at the directory in which you start the server.
 
 ## Logs
 

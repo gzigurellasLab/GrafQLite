@@ -142,11 +142,13 @@ const usageText = `usage:
 	                    [--tls-cert FILE --tls-key FILE] [--web]
 	                    [--web-listen ADDR --web-port N] [--import-dir DIR]
 	                    [--default-language 5|25] [--setting NAME=VALUE]...
+	                    [--config FILE] [--expand-commands]
 	gql serve-root <directory> [--listen ADDR] [--port N | -p N] [--user USER --password PASS]
 	                         [--reader-user USER --reader-password PASS]
 	                         [--writer-user USER --writer-password PASS]
 	                         [--tls-cert FILE --tls-key FILE] [--import-dir DIR]
 	                         [--default-language 5|25] [--setting NAME=VALUE]...
+	                         [--config FILE] [--expand-commands]
 	gql unbind-system-db <directory> [--archive-path FILE|DIRECTORY]
 	                         take the catalogs of a stopped server out of a lost cluster
 	gql unbind-server <directory> [--archive-path FILE|DIRECTORY]

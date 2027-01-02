@@ -353,9 +353,9 @@ func TestParseServeOptions(t *testing.T) {
 	}
 	options, err := parseServeOptions([]string{
 		"-p", "9999", "--listen", "::1", "--user", "a", "--password", "b", "--reader-user", "c", "--reader-password", "d",
-		"--writer-user", "e", "--writer-password", "f", "--tls-cert", "g", "--tls-key", "h", "--web-port", "9090", "--web-listen", "127.0.0.2", "--import-dir", "i", "--default-language", "25",
+		"--writer-user", "e", "--writer-password", "f", "--tls-cert", "g", "--tls-key", "h", "--web-port", "9090", "--web-listen", "127.0.0.2", "--import-dir", "i", "--default-language", "25", "--config", "j", "--expand-commands",
 		"--setting", "db.transaction.timeout=1s", "--setting", "db.checkpoint=PERIODIC"})
-	if want := (serveOptions{"9999", "::1", "a", "b", "c", "d", "e", "f", "g", "h", true, "9090", "127.0.0.2", "i", "25",
+	if want := (serveOptions{"9999", "::1", "a", "b", "c", "d", "e", "f", "g", "h", true, "9090", "127.0.0.2", "i", "25", "j", true,
 		[]string{"db.transaction.timeout=1s", "db.checkpoint=PERIODIC"}, nil, nil}); err != nil || !reflect.DeepEqual(options, want) {
 		t.Errorf("options = %+v, %v, want %+v", options, err, want)
 	}
@@ -420,7 +420,7 @@ func TestCommandsAreDocumented(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := slices.Collect(maps.Keys(commands))
-	for _, flag := range append(slices.Collect(maps.Keys(new(serveOptions).flags())), "--web", "--params", "--params-file", "--from", "--to-path") {
+	for _, flag := range append(slices.Collect(maps.Keys(new(serveOptions).flags())), "--expand-commands", "--web", "--params", "--params-file", "--from", "--to-path") {
 		names = append(names, flag)
 		if !regexp.MustCompile(`[ \[]` + flag + `[ \]]`).MatchString(usageText) {
 			t.Errorf("the usage has no %s", flag)
