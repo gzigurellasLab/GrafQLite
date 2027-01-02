@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
@@ -175,17 +176,25 @@ func TestFailedSchemaCommitRestoresSavedCatalogs(t *testing.T) {
 func TestTransactionCannotMixSchemaCommandsAndWrites(t *testing.T) {
 	d := openTestDB(t)
 	txn := d.BeginWorking()
-	if err := txn.StartWrite(); err != nil {
+	write, command := "CREATE (:T)", "CREATE INDEX a FOR (n:T) ON (n.a)"
+	if err := txn.StartWrite(write); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.QueryWorkingCommand(txn, "CREATE INDEX a FOR (n:T) ON (n.a)", nil); !errors.Is(err, ErrSchemaAfterWrite) {
-		t.Fatalf("schema command after a write: %v", err)
+	wantMixed := func(err error, query, message string) {
+		t.Helper()
+		var command *CommandError
+		if !errors.As(err, &command) || command.Code != "Neo.ClientError.Transaction.ForbiddenDueToTransactionType" || command.Message != "Tried to execute "+message {
+			t.Fatalf("%s: %v", query, err)
+		}
+		if status := gqlstatus.Of(err); status.Code != "25N01" || !strings.Contains(status.Description(), "Failed to execute the query '"+query+"' due to conflicting statement types") {
+			t.Errorf("%s: %+v", query, status)
+		}
 	}
+	_, err := d.QueryWorkingCommand(txn, command, nil)
+	wantMixed(err, command, "Schema modification after executing Write query")
 	txn = d.BeginWorking()
 	runInTransaction(t, d, txn, "DROP INDEX missing IF EXISTS")
-	if err := txn.StartWrite(); !errors.Is(err, ErrWriteAfterSchema) {
-		t.Fatalf("write after a schema command: %v", err)
-	}
+	wantMixed(txn.StartWrite(write), write, "Write query after executing Schema modification")
 }
 
 func TestWorkingCommandRecognition(t *testing.T) {

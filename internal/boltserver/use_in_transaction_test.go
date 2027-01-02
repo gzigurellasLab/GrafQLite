@@ -63,6 +63,11 @@ func TestUseOfOtherDatabasesInTransactions(t *testing.T) {
 			"USE old MATCH (m:Movie) RETURN count(*) => 1",
 			"USE new MATCH (m:Movie) RETURN count(*) => 2",
 		}, "[Metropolis]", "[A Dune]"},
+		{"administration after a change there", "system", []string{
+			"USE old MATCH (m:Movie) RETURN m.title => Metropolis",
+			"USE new CREATE (:Movie {title: 'A'}) => ",
+			"SHOW USERS => Tried to execute Administration command after executing Write query",
+		}, "[Metropolis]", "[Dune]"},
 		{"unknown", "old", []string{"USE nowhere RETURN 1 => Graph not found: nowhere"}, "[Metropolis]", "[Dune]"},
 		{"limited user", "old", []string{
 			"ann> MATCH (m:Movie) RETURN m.title => Metropolis",

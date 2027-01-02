@@ -120,11 +120,6 @@ func systemCommand(text string) bool {
 	return false
 }
 
-func transactionTypeError(next, previous string) error {
-	return newStatementError("Neo.ClientError.Transaction.ForbiddenDueToTransactionType",
-		fmt.Sprintf("Tried to execute %s after executing %s", next, previous))
-}
-
 func queryKind(query string) string {
 	switch cypher.QueryType(query, true) {
 	case "s":
@@ -141,12 +136,16 @@ func (s *Server) executeAdministrationInTransaction(cs *connState, query string,
 	text, administration := administrationCommand(query)
 	if !administration {
 		if cs.adminTxn != nil && cs.adminTxn.view != nil {
-			return nil, true, transactionTypeError(queryKind(query), "Administration command")
+			return nil, true, db.MixedStatements(query, queryKind(query), "Administration command")
 		}
 		return nil, false, nil
 	}
 	if cs.usedGraph {
-		return nil, true, transactionTypeError("Administration command", cs.txn.Kind())
+		previous := cs.txn.Kind()
+		if cs.composite != nil {
+			previous = cs.composite.Kind()
+		}
+		return nil, true, db.MixedStatements(query, "Administration command", previous)
 	}
 	if cs.adminTxn == nil {
 		cs.adminTxn = &adminTransaction{}
@@ -382,7 +381,7 @@ func (s *Server) selectCommandDatabase(cs *connState, query string) (command str
 // openGraph gives a transaction on system the graph that a query uses.
 func (s *Server) openGraph(cs *connState, name, query string) error {
 	if cs.adminTxn.view != nil {
-		return transactionTypeError(queryKind(query), "Administration command")
+		return db.MixedStatements(query, queryKind(query), "Administration command")
 	}
 	if s.manager != nil {
 		if s.manager.IsRemoteAlias(name) {

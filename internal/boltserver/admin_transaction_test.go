@@ -6,6 +6,7 @@ import (
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 )
 
 // User, role and privilege commands take effect together when their transaction commits.
@@ -96,6 +97,8 @@ func TestAdministrationCommandsInTransaction(t *testing.T) {
 		must(cs, test.first)
 		if err := run(cs, test.second); err == nil || boltErrorCode(err) != forbidden || !strings.Contains(err.Error(), test.message) {
 			t.Errorf("%s, then %s: %v", test.first, test.second, err)
+		} else if status := gqlstatus.Of(err); status.Code != "25N01" || !strings.Contains(status.Description(), "'"+test.second+"'") {
+			t.Errorf("%s, then %s: %+v", test.first, test.second, status)
 		}
 	}
 	if err := run(open("system"), "RETURN 1"); err == nil || boltErrorCode(err) != "Neo.ClientError.Statement.SemanticError" {

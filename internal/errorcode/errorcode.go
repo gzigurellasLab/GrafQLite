@@ -27,9 +27,6 @@ func Of(err error) string {
 	if errors.As(err, &index) {
 		return index.Code
 	}
-	if errors.Is(err, db.ErrSchemaAfterWrite) || errors.Is(err, db.ErrWriteAfterSchema) {
-		return "Neo.ClientError.Transaction.ForbiddenDueToTransactionType"
-	}
 	if cypher.IsUnknownProcedure(err) {
 		return "Neo.ClientError.Procedure.ProcedureNotFound"
 	}
