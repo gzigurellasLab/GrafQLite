@@ -49,14 +49,15 @@ type Options struct {
 	ReportFile           string // gets a line for each of them
 	SkipReport           bool
 
-	UpdateAllMatching bool // relationships that a line can mean
+	UpdateAllMatching bool   // relationships that a line can mean
+	Stage             string // prepare, build, merge, or all
 
 	changes bool // to a database, and not a new one
 }
 
 // DefaultOptions returns the options without files.
 func DefaultOptions() Options {
-	return Options{Delimiter: ',', ArrayDelimiter: ';', VectorDelimiter: ';', Quote: '"', IDType: "string", PatternStyle: "regex", BadTolerance: -1, ReportFile: "import.report"}
+	return Options{Delimiter: ',', ArrayDelimiter: ';', VectorDelimiter: ';', Quote: '"', IDType: "string", PatternStyle: "regex", BadTolerance: -1, ReportFile: "import.report", Stage: "all"}
 }
 
 // form says how a file is written. multiline has those with fields of more than
@@ -68,7 +69,7 @@ func (o *Options) form(file string, multiline []string) cypher.CSVForm {
 
 func (o *Options) check() error {
 	switch {
-	case len(o.Nodes) == 0:
+	case len(o.Nodes) == 0 && o.Stage != "merge":
 		return errors.New("there are no files with nodes")
 	case o.Delimiter == o.Quote || o.Delimiter == o.ArrayDelimiter:
 		return errors.New("the delimiter must be another character than the quote and the delimiter of arrays")
@@ -167,13 +168,14 @@ func (n nodeID) String() string {
 
 type importer struct {
 	Options
-	graph  *graph.Graph
-	nodes  map[nodeID]uint64
-	groups map[string]bool       // of these ids
-	found  map[string][]identity // the same for changes
-	unique []identity            // what constraints make unique
-	counts Counts
-	report *os.File // nil before the first bad entry
+	graph       *graph.Graph
+	nodes       map[nodeID]uint64
+	groups      map[string]bool       // of these ids
+	found       map[string][]identity // the same for changes
+	unique      []identity            // what constraints make unique
+	counts      Counts
+	onlyHeaders bool     // are read
+	report      *os.File // nil before the first bad entry
 }
 
 func (i *importer) run() error {
@@ -240,6 +242,9 @@ func (i *importer) read(source Source, nodes bool, add func(record) error) error
 				}
 				if err == nil && i.changes && nodes {
 					err = i.identify(path, columns)
+				}
+				if err == nil && i.onlyHeaders {
+					return file.Close()
 				}
 				continue
 			case first && i.SkipRepeatedHeaders && sameFields(header, fields):

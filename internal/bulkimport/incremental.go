@@ -21,12 +21,36 @@ func Incremental(path string, options Options) (Counts, error) {
 	if !strings.HasSuffix(path, ".gqlite") {
 		return Counts{}, fmt.Errorf("the name of the database must end with .gqlite, not %q", path)
 	}
-	drops, commands, err := options.readSchema()
+	i := &importer{Options: options, groups: map[string]bool{}, found: map[string][]identity{}}
+	if options.Stage != "all" {
+		if options.DryRun {
+			return Counts{}, errors.New("a dry run has no stages")
+		}
+		stages := &stages{i, path, path + ".increment"}
+		switch options.Stage {
+		case "prepare":
+			return Counts{}, stages.prepare()
+		case "build":
+			return stages.build()
+		case "merge":
+			return stages.merge()
+		}
+		return Counts{}, fmt.Errorf("%q is not a stage, which are prepare, build, merge, and all", options.Stage)
+	}
+	to := path
+	if options.DryRun {
+		to = ""
+	}
+	return i.change(path, to)
+}
+
+// change makes a changed copy of the database.
+func (i *importer) change(from, to string) (Counts, error) {
+	drops, commands, err := i.readSchema()
 	if err != nil {
 		return Counts{}, err
 	}
-	i := &importer{Options: options, groups: map[string]bool{}, found: map[string][]identity{}}
-	err = db.Change(path, options.DryRun, func(target *db.DB) error {
+	err = db.Change(from, to, func(target *db.DB) error {
 		if err := runSchema(target, drops); err != nil {
 			return err
 		}

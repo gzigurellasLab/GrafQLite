@@ -108,9 +108,53 @@ func Create(path string, replace bool, fill func(*DB) error) error {
 	return syncConversionDirectory(filepath.Dir(path))
 }
 
-// Change runs change with a copy of the database in a file, and then puts the
-// copy in its place. After an error, or if dry, the file is as before.
-func Change(path string, dry bool, change func(*DB) error) error {
+// Change runs change with a copy of the database in a file, which then is the
+// file to. This can be the same file as from, or "" if nobody needs the result.
+// After an error, both files are as before.
+func Change(from, to string, change func(*DB) error) error {
+	from, err := filepath.Abs(from)
+	if err != nil {
+		return err
+	}
+	release, err := storage.LockUnused(from)
+	if err != nil {
+		return err
+	}
+	defer release()
+	destination := to
+	if to == "" {
+		destination = from
+	}
+	if destination, err = filepath.Abs(destination); err != nil {
+		return err
+	}
+	stage, err := newConversionStage(destination)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(stage.root) }()
+	if err := copyDatabaseFile(from, stage.path); err != nil {
+		return err
+	}
+	target, err := Open(stage.path)
+	if err != nil {
+		return err
+	}
+	err = change(target)
+	if err == nil && to != "" {
+		if err = target.Checkpoint(); err == nil {
+			err = target.CheckIntegrity()
+		}
+	}
+	if err := errors.Join(err, target.Close()); err != nil || to == "" {
+		return err
+	}
+	return moveDatabaseFile(stage.path, destination)
+}
+
+// Replace puts the database in the file from in the place of the one in path, if
+// allowed has no error for this one.
+func Replace(path, from string, allowed func(*DB) error) error {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return err
@@ -119,32 +163,22 @@ func Change(path string, dry bool, change func(*DB) error) error {
 	if err != nil {
 		return err
 	}
-	defer release()
-	stage, err := newConversionStage(path)
+	release()
+	before, err := Open(path) // and keep others away
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(stage.root) }()
-	if err := copyDatabaseFile(path, stage.path); err != nil {
+	if err = allowed(before); err == nil {
+		err = moveDatabaseFile(from, path)
+	}
+	return errors.Join(err, before.Close())
+}
+
+func moveDatabaseFile(from, to string) error {
+	if err := os.Rename(from, to); err != nil {
 		return err
 	}
-	target, err := Open(stage.path)
-	if err != nil {
-		return err
-	}
-	err = change(target)
-	if err == nil && !dry {
-		if err = target.Checkpoint(); err == nil {
-			err = target.CheckIntegrity()
-		}
-	}
-	if err := errors.Join(err, target.Close()); err != nil || dry {
-		return err
-	}
-	if err := os.Rename(stage.path, path); err != nil {
-		return err
-	}
-	return syncConversionDirectory(filepath.Dir(path))
+	return syncConversionDirectory(filepath.Dir(to))
 }
 
 func copyDatabaseFile(from, to string) error {

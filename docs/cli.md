@@ -245,7 +245,8 @@ The command has the options of `gql import full`, except for
 | Option | Meaning |
 | --- | --- |
 | `--update-all-matching-relationships` | a line can change or delete several relationships with this type and these nodes, which is otherwise a bad entry |
-| `--force`, `--stage all` | accepted, as Neo4j needs or has them |
+| `--stage STAGE` | `prepare`, `build`, `merge`, or `all`, see below |
+| `--force` | accepted, as Neo4j needs it |
 
 The file of `--schema` can also have `DROP INDEX` and `DROP CONSTRAINT`, and
 `ALTER CURRENT GRAPH TYPE` with `ADD`, `DROP`, or `ALTER` in place of `SET`. What it
@@ -254,6 +255,26 @@ drops is gone before the import, and the other commands come after it.
 The command works on a copy of the file, which takes the place of the database at the
 end. After an error the database is as before. The import is one transaction, and needs
 memory for the whole database and all changes.
+
+With stages, the database can have readers during the longest part:
+
+| Stage | Database | What it does |
+| --- | --- | --- |
+| `prepare` | stopped | copies the database, and checks the headers of the files |
+| `build` | stopped, or read-only | makes the changed database next to the copy |
+| `merge` | stopped | puts it in the place of the database, and does not need the files |
+
+```cypher
+STOP DATABASE films WAIT;                         // then --stage=prepare
+ALTER DATABASE films SET ACCESS READ ONLY WAIT;
+START DATABASE films WAIT;                        // then --stage=build
+STOP DATABASE films WAIT;                         // then --stage=merge
+ALTER DATABASE films SET ACCESS READ WRITE WAIT;
+START DATABASE films WAIT;
+```
+
+If the database has changed since `prepare`, `merge` is an error, and `prepare` has to
+begin again. The stages keep their files in `films.gqlite.increment`.
 
 ## Options of serve and serve-root
 

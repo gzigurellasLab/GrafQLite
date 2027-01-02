@@ -158,7 +158,7 @@ const usageText = `usage:
 	                [--path-pattern-style regex|glob|none] [--schema FILE] [--dry-run]
 	                [--additional-config FILE] [--expand-commands] [@ARGUMENTS-FILE]
 	gql import incremental <file.gqlite> [options of import full] [--update-all-matching-relationships] [--force]
-	                [--stage all]
+	                [--stage all|prepare|build|merge]
 	                         make a database from CSV files
 	gql mcp   <file.db>
 	gql memory-mcp             serve curated GrafQLite memory tools over Bolt (env-configured)
