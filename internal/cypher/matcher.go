@@ -3788,23 +3788,19 @@ func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) 
 }
 
 func distinctIndexMembershipProbeCount(values []any) int64 {
-	var unique []any
+	count := int64(0)
+	seen := make(map[any][]any, len(values))
 	for _, value := range values {
 		if value == nil {
 			continue
 		}
-		duplicate := false
-		for _, prior := range unique {
-			if valuesEqual(value, prior) {
-				duplicate = true
-				break
-			}
-		}
-		if !duplicate {
-			unique = append(unique, value)
+		key, _ := simpleKey(value)
+		if !slices.ContainsFunc(seen[key], func(other any) bool { return valuesEqual(value, other) }) {
+			seen[key] = append(seen[key], value)
+			count++
 		}
 	}
-	return int64(len(unique))
+	return count
 }
 
 // dynamicNodeLabelCandidates uses a dynamic label as a token-lookup anchor.

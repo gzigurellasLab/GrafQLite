@@ -273,6 +273,7 @@ var ErrQueryTerminated = errors.New("cypher: query terminated")
 // EvalCtx carries state needed to evaluate expressions: the graph (for
 // pattern comprehension) and query parameters.
 type EvalCtx struct {
+	membership                         membership
 	checks                             int // calls of checkCancelled
 	memory                             *TransactionMemory
 	evaluations                        int // calls of evalExpr

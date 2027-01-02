@@ -132,24 +132,15 @@ func idCall(expression Expr) (variable string, elementID, ok bool) {
 // knownBefore tells whether an expression has one value for each input row of a
 // match that binds these variables.
 func knownBefore(expression Expr, bound map[string]bool) bool {
-	known := true
-	walk(expression, func(part Expr) bool {
-		switch value := part.(type) {
-		case VarExpr:
-			known = known && !bound[value.Name]
-		case LitExpr, ParamExpr, PropExpr, IndexExpr, ListExpr, BinExpr, UnExpr:
-		case CallExpr:
-			switch strings.ToLower(value.Name) {
-			case "tointeger", "tostring", "tofloat", "coalesce", "id", "elementid":
-			default:
-				known = false
-			}
-		default:
-			known = false
+	if !givesSameValue(expression) {
+		return false
+	}
+	for name := range referencedVariables(expression) {
+		if bound[name] {
+			return false
 		}
-		return known
-	})
-	return known
+	}
+	return true
 }
 
 // ids returns the identifiers that the predicate allows for a row, in order. It

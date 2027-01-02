@@ -16,6 +16,8 @@ func evalBin(r row, c *EvalCtx, b BinExpr) (any, error) {
 	switch b.Op {
 	case "AND", "OR", "XOR":
 		return evalLogical(r, c, b)
+	case "IN":
+		return c.evalIn(r, b)
 	case "IS NULL", "IS NOT NULL":
 		l, err := evalExpr(r, c, b.L)
 		if err != nil {
@@ -71,11 +73,6 @@ func evalBin(r row, c *EvalCtx, b BinExpr) (any, error) {
 			return nil, derr
 		}
 		return d, nil
-	case "IN":
-		if rv == nil {
-			return nil, nil
-		}
-		return listContains(itemsOf(rv), l), nil
 	case "=~":
 		return regexMatch(l, rv)
 	case "STARTS WITH", "ENDS WITH", "CONTAINS":
