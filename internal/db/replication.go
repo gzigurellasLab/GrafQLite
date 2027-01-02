@@ -150,6 +150,9 @@ func (d *DB) readForeignSchema(file *storage.SingleFileStore) {
 // follows, and the version of it that this one has.
 func (r *Replica) Upstream() (database string, version uint64) { return r.file.Upstream() }
 
+// UpstreamArchive returns the name of the archive that a replica comes from.
+func (r *Replica) UpstreamArchive() string { return r.file.UpstreamArchive() }
+
 // Follow makes a command for the log of the commands of another cluster. It is
 // nil if none of them changes the database.
 func (r *Replica) Follow(commands []storage.UpstreamCommand) ([]byte, error) {
@@ -168,5 +171,5 @@ func WriteState(state io.Reader, path, database string, version uint64) error {
 	if err := errors.Join(err, temporary.Close()); err != nil {
 		return err
 	}
-	return restoreUpstream(temporary.Name(), path, database, version)
+	return restoreUpstream(temporary.Name(), path, database, version, "")
 }

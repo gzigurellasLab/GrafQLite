@@ -205,7 +205,7 @@ const upstreamTimeout = time.Minute
 // server leads its group and the catalogs say that it is one.
 func (n *Node) follow(one *databaseCopy) {
 	ended := one.member.group.Load().Done()
-	wait := time.Duration(0)
+	wait, seen := time.Duration(0), ""
 	for {
 		select {
 		case <-ended:
@@ -217,9 +217,19 @@ func (n *Node) follow(one *databaseCopy) {
 		if database == nil || database.Replica == nil || !one.visible.Load() || !one.member.leads() || one.outdated.Load() {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(n.ctx, upstreamTimeout)
-		more, outdated, err := n.pull(ctx, *database.Replica, one.replica, one.member.propose)
-		cancel()
+		var more, outdated bool
+		var err error
+		if database.Replica.PullURI != "" {
+			wait = cypher.ArchivesInterval()
+			var newest string
+			if newest, outdated, err = n.manager.FindNewerArchive(n.ctx, one.replica, *database.Replica, seen); err == nil {
+				seen = newest
+			}
+		} else {
+			ctx, cancel := context.WithTimeout(n.ctx, upstreamTimeout)
+			more, outdated, err = n.pull(ctx, *database.Replica, one.replica, one.member.propose)
+			cancel()
+		}
 		n.report(err)
 		if one.outdated.Store(outdated); outdated {
 			poke(n.wake)

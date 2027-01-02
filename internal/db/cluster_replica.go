@@ -6,8 +6,13 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
 	"slices"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
@@ -15,10 +20,15 @@ import (
 type ReplicaSource struct {
 	Remote    string   `json:"remote"`              // its name
 	Addresses []string `json:"addresses,omitempty"` // the cluster ports of servers there
+	// PullURI is a folder with archives of the database, instead of addresses.
+	PullURI string `json:"pullURI,omitempty"`
 }
 
 // options returns the source as the option of the command.
 func (s *ReplicaSource) options() map[string]any {
+	if s.PullURI != "" {
+		return map[string]any{"remote": s.Remote, "pullURI": s.PullURI}
+	}
 	addresses := make([]any, len(s.Addresses))
 	for i, address := range s.Addresses {
 		addresses[i] = address
@@ -33,18 +43,25 @@ func (t *topologyCatalog) readOnly(name string) bool {
 }
 
 // CheckReplicaSource returns an error if the other cluster does not answer, or
-// does not have the database.
+// does not have the database. For a folder, it must have an archive.
 func (m *Manager) CheckReplicaSource(ctx context.Context, source ReplicaSource) error {
+	if source.PullURI != "" {
+		_, err := cypher.NewestArchive(ctx, source.PullURI, source.Remote)
+		return err
+	}
 	_, err := m.cluster.view.CheckUpstream(ctx, source)
 	return err
 }
 
 // restoreForReplica makes a file of an archive that comes from the other
 // cluster. The changes after it can then follow.
-func (m *Manager) restoreForReplica(ctx context.Context, archive, path string, source ReplicaSource) error {
-	id, err := m.cluster.view.CheckUpstream(ctx, source)
-	if err != nil {
-		return err
+func (m *Manager) restoreForReplica(ctx context.Context, archive, name, path string, source ReplicaSource) error {
+	var id string
+	if source.PullURI == "" {
+		var err error
+		if id, err = m.cluster.view.CheckUpstream(ctx, source); err != nil {
+			return err
+		}
 	}
 	unchanged := path + ".archive.gqlite"
 	if err := storage.RemoveFile(unchanged); err != nil { // from before a crash
@@ -54,23 +71,89 @@ func (m *Manager) restoreForReplica(ctx context.Context, archive, path string, s
 	if err := storage.RestoreNativeArchive(archive, unchanged); err != nil {
 		return err
 	}
-	content, err := OpenSingleFile(unchanged)
+	group, version, err := originOf(unchanged)
 	if err != nil {
 		return err
 	}
-	group, version := content.ds.(*storage.SingleFileStore).Origin()
-	if err := content.Close(); err != nil {
-		return err
-	}
-	if group != id {
+	if source.PullURI == "" && group != id {
 		return fmt.Errorf("the archive does not come from the database '%s' that the other cluster has now", source.Remote)
 	}
-	return restoreUpstream(unchanged, path, group, version)
+	return restoreUpstream(unchanged, path, group, version, name)
+}
+
+// originOf returns the ID of the copies that a file comes from, if it comes
+// from a cluster, and the number of its last change there.
+func originOf(path string) (group string, version uint64, err error) {
+	content, err := OpenSingleFile(path)
+	if err != nil {
+		return "", 0, err
+	}
+	group, version = content.ds.(*storage.SingleFileStore).Origin()
+	return group, version, content.Close()
+}
+
+// fetchNewestArchive makes a file for a replica of the newest archive in its
+// folder.
+func (m *Manager) fetchNewestArchive(ctx context.Context, path string, source ReplicaSource) error {
+	address, err := cypher.NewestArchive(ctx, source.PullURI, source.Remote)
+	if err != nil {
+		return err
+	}
+	archive, remove, err := m.FetchArchive(ctx, source.Remote, Seed{URI: address})
+	if err != nil {
+		return err
+	}
+	defer remove()
+	return m.restoreForReplica(ctx, archive, archiveName(address), path, source)
+}
+
+func archiveName(address string) string {
+	if parsed, err := url.Parse(address); err == nil && parsed.Scheme != "" {
+		address = parsed.Path
+	}
+	return path.Base(address)
+}
+
+// FindNewerArchive looks for an archive in the folder of a replica that is
+// newer than the replica. An archive that is damaged gives an error, and the
+// replica stays as it is. The result has the name of the newest archive.
+func (m *Manager) FindNewerArchive(ctx context.Context, replica *Replica, source ReplicaSource, seen string) (name string, newer bool, err error) {
+	address, err := cypher.NewestArchive(ctx, source.PullURI, source.Remote)
+	if err != nil {
+		return "", false, err
+	}
+	if name = archiveName(address); name == seen || name == replica.UpstreamArchive() {
+		return name, false, nil
+	}
+	directory, err := os.MkdirTemp(m.root, ".archive-*")
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = os.RemoveAll(directory) }()
+	file := filepath.Join(directory, "content.gqlite")
+	if err := m.fetchNewestArchive(ctx, file, source); err != nil {
+		return "", false, fmt.Errorf("the archive %s: %w", name, err)
+	}
+	group, version, err := upstreamOf(file)
+	if err != nil {
+		return "", false, err
+	}
+	own, last := replica.Upstream()
+	return name, group == "" || group != own || version > last, nil
+}
+
+func upstreamOf(path string) (group string, version uint64, err error) {
+	content, err := OpenSingleFile(path)
+	if err != nil {
+		return "", 0, err
+	}
+	group, version = content.ds.(*storage.SingleFileStore).Upstream()
+	return group, version, content.Close()
 }
 
 // restoreUpstream makes a file for a replica of the file of a copy in another
 // cluster.
-func restoreUpstream(source, path, group string, version uint64) error {
+func restoreUpstream(source, path, group string, version uint64, archive string) error {
 	if err := RestoreSingleFile(source, path); err != nil {
 		return err
 	}
@@ -78,7 +161,7 @@ func restoreUpstream(source, path, group string, version uint64) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(restored.ds.(*storage.SingleFileStore).SetUpstream(group, version), restored.Close())
+	return errors.Join(restored.ds.(*storage.SingleFileStore).SetUpstream(group, version, archive), restored.Close())
 }
 
 // ReadReplicasAgain makes the replicas with these IDs again from the whole
@@ -164,7 +247,7 @@ func (m *Manager) promoteInCluster(name string, options map[string]any) error {
 func ReadReplicaSource(value any) (*ReplicaSource, error) {
 	config, isMap := value.(map[string]any)
 	if !isMap {
-		return nil, errors.New("OPTIONS need 'replicaConfig', a map with 'remote' and 'addresses'")
+		return nil, errors.New("OPTIONS need 'replicaConfig', a map with 'remote', and 'addresses' or 'pullURI'")
 	}
 	source := &ReplicaSource{}
 	for _, key := range slices.Sorted(maps.Keys(config)) {
@@ -180,6 +263,11 @@ func ReadReplicaSource(value any) (*ReplicaSource, error) {
 				}
 				source.Addresses = append(source.Addresses, address)
 			}
+		case "pullURI":
+			source.PullURI, _ = config[key].(string)
+			if err := cypher.CheckArchiveFolder(source.PullURI); err != nil {
+				return nil, fmt.Errorf("'pullURI' of 'replicaConfig' is not possible: %w", err)
+			}
 		default:
 			return nil, fmt.Errorf("'replicaConfig' has no key '%s'", key)
 		}
@@ -187,8 +275,8 @@ func ReadReplicaSource(value any) (*ReplicaSource, error) {
 	if source.Remote == "" {
 		return nil, fmt.Errorf("'replicaConfig' needs 'remote', the name of the database in the other cluster")
 	}
-	if len(source.Addresses) == 0 {
-		return nil, fmt.Errorf("'replicaConfig' needs 'addresses', the cluster endpoints of the other cluster")
+	if (len(source.Addresses) == 0) == (source.PullURI == "") {
+		return nil, fmt.Errorf("'replicaConfig' needs either 'addresses', the cluster endpoints of the other cluster, or 'pullURI', a folder with archives of the database")
 	}
 	return source, nil
 }

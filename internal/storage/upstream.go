@@ -13,6 +13,7 @@ const upstreamMetadata = "cluster/upstream"
 type upstreamChange struct {
 	Database string `json:"database"` // its ID
 	Version  uint64 `json:"version"`
+	Archive  string `json:"archive,omitempty"` // the name of the one it comes from
 }
 
 // UpstreamCommand is a command of another cluster, which can have been refused.
@@ -30,14 +31,21 @@ func (s *SingleFileStore) Upstream() (database string, version uint64) {
 	return last.Database, last.Version
 }
 
+// UpstreamArchive returns the name of the archive that the file comes from.
+func (s *SingleFileStore) UpstreamArchive() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.upstreamLocked().Archive
+}
+
 func (s *SingleFileStore) upstreamLocked() (last upstreamChange) {
 	_ = json.Unmarshal(s.metadata[upstreamMetadata], &last) // zero if there is none
 	return last
 }
 
 // SetUpstream notes where the content of a file comes from.
-func (s *SingleFileStore) SetUpstream(database string, version uint64) error {
-	data, err := json.Marshal(upstreamChange{database, version})
+func (s *SingleFileStore) SetUpstream(database string, version uint64, archive string) error {
+	data, err := json.Marshal(upstreamChange{database, version, archive})
 	if err != nil {
 		return err
 	}

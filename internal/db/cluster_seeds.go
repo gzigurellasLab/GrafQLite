@@ -159,6 +159,9 @@ func (m *Manager) FetchSeed(ctx context.Context, name string, database *ClusterD
 	if err := storage.RemoveFile(path); err != nil { // from before a crash
 		return err
 	}
+	if database.Seed.Upstream && database.Replica.PullURI != "" {
+		return errors.Join(m.fetchNewestArchive(ctx, path, *database.Replica), ctx.Err())
+	}
 	if database.Seed.Upstream {
 		return m.cluster.view.FetchUpstream(ctx, *database.Replica, path)
 	}
@@ -175,7 +178,7 @@ func (m *Manager) FetchSeed(ctx context.Context, name string, database *ClusterD
 	}
 	defer remove()
 	if database.Replica != nil {
-		return errors.Join(m.restoreForReplica(ctx, archive, path, *database.Replica), ctx.Err())
+		return errors.Join(m.restoreForReplica(ctx, archive, archiveName(database.Seed.URI), path, *database.Replica), ctx.Err())
 	}
 	return errors.Join(RestoreArchive(archive, path), ctx.Err())
 }

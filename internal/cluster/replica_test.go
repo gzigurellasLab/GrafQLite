@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
@@ -237,4 +239,59 @@ func TestReplicaFromAnArchive(t *testing.T) {
 		other.refuse(`CYPHER 25 CALL dbms.recreateDatabase('copy', `+options+`)`, want)
 	}
 	other.refuse(`CYPHER 25 CALL dbms.recreateDatabase('neo4j', {`+config+`})`, "not a replica")
+}
+
+// A folder with archives can take the place of a connection between the
+// clusters.
+func TestReplicaFromAFolder(t *testing.T) {
+	must(t, cypher.SetAtStartup("db.cluster.backup.pull_interval=50ms"))
+	t.Cleanup(func() { _ = cypher.SetAtStartup("db.cluster.backup.pull_interval=1m") })
+	main, other, _ := twoClusters(t)
+	folder := t.TempDir()
+	backUp := func(name string) {
+		t.Helper()
+		films := main.nodes[main.leaderOfCopy("films")]
+		// It has its name only once it is complete.
+		part := filepath.Join(t.TempDir(), "part")
+		must(t, films.openCopies()[films.manager.CopiesOf("films")].database.BackupArchive(part))
+		must(t, os.Rename(part, filepath.Join(folder, name)))
+	}
+	create := `CYPHER 25 CREATE REPLICA DATABASE copy OPTIONS {replicaConfig: {remote: 'films', pullURI: 'file://` + folder + `/'}}`
+	other.refuse(create, "no archive of database films")
+	backUp("films-2027-01-01T10-00-00.backup")
+	other.command(create + ` WAIT 30 SECONDS`)
+	other.expect("copy", 3, countFilms, "[[10]]")
+	other.show(0, `SHOW DATABASE copy YIELD type, options RETURN DISTINCT type + options.replicaConfig.pullURI`, "replicafile://"+folder+"/")
+
+	main.write("films", `CREATE (:Film {title: 'Heat'})`)
+	id := other.id(0, "copy")
+	backUp("filmstrips-2027-01-01T11-00-00.backup") // of another database
+	must(t, os.WriteFile(filepath.Join(folder, "films-2027-01-01T11-00-00.backup"), []byte("damaged"), 0o600))
+	time.Sleep(300 * time.Millisecond)
+	if got := other.id(0, "copy"); got != id {
+		t.Error("the replica was made again from a damaged archive")
+	}
+	backUp("films-2027-01-01T12-00-00.backup")
+	waitUntil(t, "the newer archive", func() bool { return other.id(0, "copy") != id })
+	other.expect("copy", 3, countFilms, "[[11]]")
+
+	// An older archive that comes late changes nothing.
+	id = other.id(0, "copy")
+	older, err := os.ReadFile(filepath.Join(folder, "films-2027-01-01T10-00-00.backup"))
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(folder, "films-2027-01-01T09-00-00.backup.part"), older, 0o600))
+	must(t, os.Rename(filepath.Join(folder, "films-2027-01-01T09-00-00.backup.part"), filepath.Join(folder, "films-2027-01-01T09-00-00.backup")))
+	time.Sleep(300 * time.Millisecond)
+	if got := other.id(0, "copy"); got != id {
+		t.Error("the replica was made again from an older archive")
+	}
+	for config, want := range map[string]string{
+		`{remote: 'films'}`: "either",
+		`{remote: 'films', pullURI: '/x', addresses: ['a:1']}`: "either",
+		`{remote: 'films', pullURI: 'server://a/'}`:            "server:",
+		`{remote: 'films', pullURI: 'backups'}`:                "folder",
+		`{remote: 'films', pullURI: 's3://'}`:                  "no bucket",
+	} {
+		other.refuse(`CYPHER 25 CREATE REPLICA DATABASE wrong OPTIONS {replicaConfig: `+config+`}`, want)
+	}
 }
