@@ -1,6 +1,10 @@
 package consensus
 
-import "testing"
+import (
+	"context"
+	"testing"
+	"time"
+)
 
 func TestReplayOfALogWithoutItsGroup(t *testing.T) {
 	c := newTestCluster(t, 1, 2, 3)
@@ -26,5 +30,29 @@ func TestReplayOfALogWithoutItsGroup(t *testing.T) {
 	must(t, Replay(c.dirs[other], late)) // does nothing
 	if late.text() != "a b c" || late.Applied() != index {
 		t.Errorf("got %q", late.text())
+	}
+}
+
+func TestConfirmWithoutACommand(t *testing.T) {
+	c := newTestCluster(t, 1, 2, 3)
+	c.write("a")
+	leader := c.leader()
+	index, err := c.group(leader).Confirm(t.Context())
+	if last := c.group(leader).Last(); err != nil || index == 0 || index > last.Index {
+		t.Fatalf("confirmed %d, %v, and the log ends at %v", index, err, last)
+	}
+	for id := range uint64(3) {
+		c.eventually("the entry", func() bool { return c.group(id+1).Applied() >= index })
+	}
+	c.write("b")
+	c.wantText("a b", 1, 2, 3)
+	if term := c.group(leader).Term(); term != c.group(leader).Last().Term {
+		t.Errorf("term %d", term)
+	}
+	c.disconnect(true, leader)
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := c.group(leader).Confirm(ctx); err == nil {
+		t.Error("confirmed without the others")
 	}
 }

@@ -27,6 +27,10 @@ type ClusterView interface {
 	// Ends asks the servers that have files of a copy, also of one that is not
 	// open, how far they are.
 	Ends(id string) map[string]CopyEnd
+	// Confirm lets the group of a copy confirm something that changes nothing,
+	// and tells whether this server has seen it in time. It returns what the
+	// servers that answer say, by their IDs.
+	Confirm(id string, timeout time.Duration) (confirmed bool, members map[string]MemberStatus)
 	// ReadSeed reads an archive in the seeds directory of a server, or the
 	// newest one of a database if the file has no name.
 	ReadSeed(ctx context.Context, server, file, database string) (io.ReadCloser, error)

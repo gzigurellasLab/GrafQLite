@@ -319,6 +319,7 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 	params[cypher.RoutingTableParam] = cypher.RoutingTable(func(context map[string]any, database string) (int64, []any, error) {
 		return s.routingTable(cs, context, database)
 	})
+	params[cypher.ServerProceduresParam] = cypher.ServerProcedures(s.callProcedureAboutThisServer)
 	delete(params, cypher.RemoteBearerTokenParam)
 	if cs.remoteBearerToken != "" {
 		params[cypher.RemoteBearerTokenParam] = cs.remoteBearerToken

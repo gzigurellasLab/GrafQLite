@@ -128,6 +128,13 @@ func (n *Node) Ends(id string) map[string]db.CopyEnd {
 		defer mu.Unlock()
 		ends[from.Server] = end
 	}
+	n.askAll(note)
+	return ends
+}
+
+// askAll calls a function with the status of this server and, at the same
+// time, with that of each other one that answers.
+func (n *Node) askAll(note func(from status)) {
 	own := n.status()
 	note(own)
 	ctx, cancel := context.WithTimeout(n.ctx, max(missedPolls*n.config.Poll, time.Second))
@@ -141,5 +148,4 @@ func (n *Node) Ends(id string) map[string]db.CopyEnd {
 		})
 	}
 	asked.Wait()
-	return ends
 }
