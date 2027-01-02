@@ -169,6 +169,7 @@ type Server struct {
 	querySequence          atomic.Uint64
 	queryLog               *queryLog
 	securityLog            *securityLog
+	httpLog                *serverLog   // nil if it is not wanted
 	relays                 *relayDialer // nil without server-side routing
 	tlsReloadMu            sync.RWMutex
 	tlsReloader            func() error

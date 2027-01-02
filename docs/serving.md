@@ -115,6 +115,7 @@ Older clients can use the [HTTP API](https://neo4j.com/docs/http-api/current/) a
 | `server.http.x_forward.allow_hosts` |  | the hosts that X-Forwarded-Host can name, separated by commas. Without a value, all |
 | `server.http.x_forward.allow_proxies` |  | the IP addresses of the proxies that can send these headers. Without a value, all |
 | `server.http.x_forward.private_ips_enabled` | `false` | whether X-Forwarded-Host can name a private address |
+| `dbms.logs.http.enabled` | `false` | whether the server writes each HTTP request to http.log. Needs server.directories.logs |
 
 ## Network access and security
 
@@ -429,7 +430,8 @@ It looks at each setting by itself, not at the files that settings name.
 ## Logs
 
 With a directory for logs, the server writes the files `query.log` and, if it
-has users, `security.log`:
+has users, `security.log`. `http.log` has the [HTTP requests](#http-log) if the
+settings ask for it:
 
 ```sh
 gql serve ./people.gqlite --setting server.directories.logs=./logs
@@ -437,8 +439,8 @@ gql serve ./people.gqlite --setting server.directories.logs=./logs
 
 An entry is always one line: a line break in a query is `\n`. A file has up to
 20 MB. Then it gets the name `query.log.01`, and the server keeps seven of these
-files. Only the user of the server can read new files. The logs have only what
-Bolt clients do, not what you do in the web editor.
+files. Only the user of the server can read new files. The logs do not have
+what you do in the web editor.
 
 ### Query log
 
@@ -462,6 +464,19 @@ include what the client needs to read the rows.
 | `db.logs.query.transaction.threshold` | `0s` | how long a transaction takes at least to be logged with `INFO` |
 | `db.logs.query.obfuscate_errors` | `false` | whether error messages are `******` |
 | `db.logs.query.obfuscate_literals` | `false` | whether the texts, numbers and other literals of queries are `******`, here and in `SHOW TRANSACTIONS` |
+
+### HTTP log
+
+With `dbms.logs.http.enabled=true`, the server writes each request to the [Query
+API](#query-api) and to the other addresses of its HTTP port to `http.log`:
+
+```text
+2027-01-01 09:30:12.345+0000 INFO  127.0.0.1 - 0 [Fri Jan 01 09:30:12 UTC 2027] "http://localhost:7474/db/neo4j/query/v2" 202 159 "" "curl/8.5.0" 12
+```
+
+An entry has the address of the client, the time of the request, its URL, the
+status and the size of the answer, the headers `Referer` and `User-Agent`, and the
+milliseconds until the end of the answer. The entries look like those of Neo4j.
 
 ### Security log
 
