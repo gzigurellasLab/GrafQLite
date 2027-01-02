@@ -194,7 +194,11 @@ func (a *onlineArchive) readInformation() error {
 	if err != nil {
 		return fmt.Errorf("storage: invalid information in a backup archive: %w", err)
 	}
-	if a.Full == (a.After != nil) || len(a.manifest) != 2 || len(a.files.File) != 4 {
+	entries := 2
+	if a.manifest[backupCommandsName] != "" {
+		entries++
+	}
+	if a.Full == (a.After != nil) || len(a.manifest) != entries || len(a.files.File) != entries+2 {
 		return fmt.Errorf("storage: invalid backup archive %s", a.path)
 	}
 	return nil
@@ -235,6 +239,71 @@ func ReadBackupInformation(path string) (BackupInformation, error) {
 		return BackupInformation{}, err
 	}
 	return archive.BackupInformation, archive.files.Close()
+}
+
+// backupCommandsName is for the commands that create the users and roles of a
+// database.
+const backupCommandsName = "restore_metadata.cypher"
+
+// ReadCommands returns what AddCommands has written, if anything.
+func ReadCommands(path string) (string, error) {
+	archive, err := openOnlineArchive(path)
+	if errors.Is(err, errOtherArchive) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer archive.files.Close() //nolint:errcheck
+	if archive.manifest[backupCommandsName] == "" {
+		return "", nil
+	}
+	commands, err := archive.checked(backupCommandsName)
+	return string(commands), err
+}
+
+// AddCommands writes commands into an archive that has none.
+func AddCommands(path, commands string) (err error) {
+	archive, err := openOnlineArchive(path)
+	if err != nil {
+		return err
+	}
+	defer archive.files.Close() //nolint:errcheck
+	if archive.manifest[backupCommandsName] != "" {
+		return errors.New("storage: the archive has commands already")
+	}
+	sum := sha256.Sum256([]byte(commands))
+	archive.manifest[backupCommandsName] = hex.EncodeToString(sum[:])
+	manifest, err := json.Marshal(archive.manifest)
+	if err != nil {
+		return err
+	}
+	out, err := os.CreateTemp(filepath.Dir(path), ".gqlb-*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(out.Name())
+		}
+	}()
+	writer := zip.NewWriter(out)
+	for _, file := range archive.files.File {
+		if file.Name != backupManifestName {
+			err = errors.Join(err, writer.Copy(file))
+		}
+	}
+	for name, data := range map[string][]byte{backupCommandsName: []byte(commands), backupManifestName: manifest} {
+		entry, createErr := writer.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store, Modified: archive.Time})
+		if createErr == nil {
+			_, createErr = entry.Write(data)
+		}
+		err = errors.Join(err, createErr)
+	}
+	if err = errors.Join(err, writer.Close(), out.Sync(), out.Close()); err != nil {
+		return err
+	}
+	return os.Rename(out.Name(), path)
 }
 
 // CheckChanges checks a differential archive, without the ones it continues.
