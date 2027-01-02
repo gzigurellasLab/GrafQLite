@@ -3,6 +3,7 @@ package cluster
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 )
@@ -58,4 +59,31 @@ func TestLeadersAreBalanced(t *testing.T) {
 		command(fmt.Sprintf(`ALTER SERVER '%s' SET OPTIONS {tags: ['%s']}`, s.nodes[i].self.ID, tag))
 	}
 	s.show(0, `SHOW DATABASE films1 YIELD address, writer WHERE writer RETURN address`, "server1")
+}
+
+func TestLeaderHandsOver(t *testing.T) {
+	s := newTestClusterWithClients(t, 3)
+	s.command(`CREATE DATABASE films TOPOLOGY 3 PRIMARIES WAIT`)
+	s.show(0, `SHOW DATABASES YIELD currentPrimariesCount AS copies WHERE copies <> 3 RETURN copies`)
+	leading := s.leaderIndex()
+	before := s.nodes[leading]
+	led := before.ledGroups()
+	if len(led) == 0 {
+		t.Fatal("the leader of the catalogs leads nothing")
+	}
+	before.HandOver(5 * time.Second)
+	if now := before.ledGroups(); len(now) != 0 {
+		t.Errorf("the server still leads %d groups of %d", len(now), len(led))
+	}
+	s.stop(leading)
+	s.write("films", "CREATE (:Film)")
+}
+
+func TestServerAloneDoesNotWaitToHandOver(t *testing.T) {
+	s := newTestClusterWithClients(t, 1)
+	began := time.Now()
+	s.nodes[0].HandOver(5 * time.Second)
+	if waited := time.Since(began); waited > time.Second {
+		t.Errorf("waited %s", waited)
+	}
 }

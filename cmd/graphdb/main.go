@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/boltserver"
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
@@ -504,6 +505,9 @@ func cmdServeRoot(args []string) {
 	}
 	if err := serveBolt(srv, listeners, "database root: "+m.Root()); err != nil {
 		fatal(err)
+	}
+	if node != nil {
+		node.HandOver(5 * time.Second)
 	}
 }
 
