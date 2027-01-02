@@ -3,6 +3,7 @@ package bolt
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
@@ -131,11 +132,19 @@ func encodeList[T any](d Dialect, p *Packer, items []T) {
 	}
 }
 
+// encodeMap writes the entries in the order of their keys, so that a result is
+// the same each time.
 func (d Dialect) encodeMap(p *Packer, m map[string]any) {
 	p.PackMapStart(len(m))
-	for key, value := range m {
+	var few [16]string
+	keys := few[:0]
+	for key := range m {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
 		p.PackString(key)
-		d.Encode(p, value)
+		d.Encode(p, m[key])
 	}
 }
 
