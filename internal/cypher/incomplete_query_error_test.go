@@ -12,6 +12,8 @@ func TestErrorsOfIncompleteQueries(t *testing.T) {
 		hop        = "Invalid input '-': expected a parameter, "
 	)
 	for query, want := range map[string]string{
+		"":                                   nothing,
+		" // none":                           nothing,
 		"EXPLAIN":                            nothing,
 		"PROFILE":                            nothing,
 		"CYPHER":                             nothing,
