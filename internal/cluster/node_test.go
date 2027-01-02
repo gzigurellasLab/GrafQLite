@@ -22,11 +22,13 @@ type testServers struct {
 	addresses []addresses
 	nodes     []*Node // nil for a stopped one
 	minimum   int
+
+	primaries, secondaries int // of the default database
 }
 
 func newTestServers(t *testing.T, count, minimum int) *testServers {
 	t.Helper()
-	s := &testServers{t: t, nodes: make([]*Node, count), minimum: minimum}
+	s := &testServers{t: t, nodes: make([]*Node, count), minimum: minimum, primaries: 3}
 	for range count {
 		s.roots = append(s.roots, t.TempDir())
 		s.addresses = append(s.addresses, addresses{Cluster: freeAddress(t), Raft: freeAddress(t)})
@@ -70,7 +72,7 @@ func (s *testServers) start(i int) *Node {
 			}
 			return all, nil
 		},
-		MinimumPrimaries: s.minimum, Primary: true, Poll: 20 * time.Millisecond, Tick: testTick,
+		MinimumPrimaries: s.minimum, DefaultPrimaries: s.primaries, DefaultSecondaries: s.secondaries, Primary: true, Poll: 20 * time.Millisecond, Tick: testTick,
 	})
 	if err != nil {
 		s.t.Fatal(err)

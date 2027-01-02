@@ -64,6 +64,10 @@ type topologyCatalog struct {
 	Databases map[string]*ClusterDatabase `json:"databases,omitempty"`
 	// System says the same about the catalogs themselves.
 	System *ClusterDatabase `json:"system,omitempty"`
+	// InitialServers is how many servers the cluster needs to begin. They are
+	// enabled without a command.
+	InitialServers int  `json:"initialServers,omitempty"`
+	Begun          bool `json:"begun,omitempty"`
 }
 
 var topologyColumns = []string{
@@ -320,6 +324,8 @@ func cloneTopology(current topologyCatalog) topologyCatalog {
 		DefaultSecondariesCount: current.DefaultSecondariesCount,
 		PropertyShardReplicas:   current.PropertyShardReplicas,
 		Allocator:               current.Allocator,
+		InitialServers:          current.InitialServers,
+		Begun:                   current.Begun,
 		Databases:               make(map[string]*ClusterDatabase, len(current.Databases)),
 	}
 	if current.System != nil {

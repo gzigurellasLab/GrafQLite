@@ -36,16 +36,28 @@ func (m *Manager) ClusterServers() []ManagedServer {
 	return cloneTopology(m.topology).Servers
 }
 
+// ClusterBeginning describes a new cluster.
+type ClusterBeginning struct {
+	ID                     string
+	First                  ManagedServer
+	Servers                int // that it needs to begin
+	Primaries, Secondaries int // of a database whose creation does not say it
+	EnableServers          bool
+}
+
 // FoundCluster puts the first server into the catalogs of a new cluster.
-func (m *Manager) FoundCluster(id string, first ManagedServer) error {
+func (m *Manager) FoundCluster(c ClusterBeginning) error {
 	return m.changeTopology(func(t *topologyCatalog) error {
 		if t.System != nil {
 			return fmt.Errorf("the cluster %s exists already", t.System.ID)
 		}
 		t.System = &ClusterDatabase{
-			ID: id, Members: []ClusterMember{{Number: 1, Server: first.ID, Primary: true}}, LastMember: 1, Formed: true,
+			ID: c.ID, Members: []ClusterMember{{Number: 1, Server: c.First.ID, Primary: true}}, LastMember: 1, Formed: true,
 		}
-		t.Servers = []ManagedServer{first}
+		c.First.State = "Enabled"
+		t.Servers = []ManagedServer{c.First}
+		t.InitialServers, t.AutoEnableFreeServers = c.Servers, c.EnableServers
+		t.DefaultPrimariesCount, t.DefaultSecondariesCount = max(c.Primaries, 1), c.Secondaries
 		return nil
 	})
 }
@@ -59,6 +71,10 @@ func (m *Manager) JoinCluster(server ManagedServer, primary bool) (ClusterMember
 			return fmt.Errorf("the cluster is not founded yet")
 		}
 		if index := findManagedServer(*t, server.ID); index < 0 {
+			server.State = "Free"
+			if t.AutoEnableFreeServers || len(t.Servers) < t.InitialServers {
+				server.State = "Enabled"
+			}
 			t.Servers = append(t.Servers, server)
 		} else {
 			t.Servers[index].setAddresses(server)

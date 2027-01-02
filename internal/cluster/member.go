@@ -18,6 +18,7 @@ import (
 const confirmationTimeout = 30 * time.Second
 
 type memberConfig struct {
+	ctx       context.Context // its end ends the writes that wait
 	transport *consensus.Transport
 	name      string // of the group
 	number    uint64
@@ -88,7 +89,7 @@ func (m *member) propose(command []byte) (any, error) {
 	if group == nil {
 		return nil, db.ErrNotLeader
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), m.config.timeout)
+	ctx, cancel := context.WithTimeout(m.config.ctx, m.config.timeout)
 	defer cancel()
 	result, err := group.Propose(ctx, command)
 	var elsewhere *consensus.NotLeaderError
