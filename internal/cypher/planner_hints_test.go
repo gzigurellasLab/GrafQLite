@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -3214,5 +3215,38 @@ func TestOptionalHashJoinQPPDistinctEndpointProfileDiagnostics(t *testing.T) {
 	expansion, ok := hits.RelationshipExpansions[1]
 	if !ok || expansion.Rows != 4 || expansion.DBHits != 16 || expansion.InputRows != 2 || expansion.EndpointLabelHits != 4 {
 		t.Fatalf("optional QPP expansion = %#v, present=%v", expansion, ok)
+	}
+}
+
+// Drivers can read the operators below a join that a hint asked for.
+func TestPlanBelowHintedJoin(t *testing.T) {
+	g := graph.New()
+	run(t, g, "CREATE (:A)-[:R]->(:B)-[:S]->(:C)")
+	for _, prefix := range []string{"EXPLAIN ", "PROFILE "} {
+		q := mustParse(t, prefix+"MATCH (a:A)-->(b:B)-->(c) USING JOIN ON b RETURN c")
+		result, err := Exec(g, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := result.Plan
+		if prefix == "PROFILE " {
+			plan = result.Profile
+		}
+		NumberOperators(plan)
+		var names []string
+		ids := map[any]bool{}
+		var visit func(operator any)
+		visit = func(operator any) {
+			fields := operator.(map[string]any)
+			names = append(names, fields["operatorType"].(string))
+			ids[fields["args"].(map[string]any)["Id"]] = true
+			for _, child := range fields["children"].([]any) {
+				visit(child)
+			}
+		}
+		visit(plan)
+		if len(names) < 6 || len(ids) != len(names) || !slices.Contains(names, "NodeHashJoin") {
+			t.Errorf("%s: operators %v, %d numbers", prefix, names, len(ids))
+		}
 	}
 }
