@@ -290,8 +290,8 @@ func (u Until) excludes(r LogRecord) bool {
 	return u.Transaction != 0 && r.LSN >= u.Transaction || !u.Time.IsZero() && !r.Time.Before(u.Time)
 }
 
-// allows tells whether a full archive can be the start.
-func (u Until) allows(full BackupInformation) bool {
+// Allows tells whether a full archive can be the start.
+func (u Until) Allows(full BackupInformation) bool {
 	return (u.Transaction == 0 || full.Position.LSN < u.Transaction) && (u.Time.IsZero() || !full.Time.After(u.Time))
 }
 
@@ -319,7 +319,7 @@ func BackupChain(last BackupFile, files []BackupFile, until Until) ([]BackupFile
 	var find func(BackupFile) []BackupFile
 	find = func(file BackupFile) []BackupFile {
 		if file.Full {
-			if until.allows(file.BackupInformation) {
+			if until.Allows(file.BackupInformation) {
 				return []BackupFile{file}
 			}
 			return nil
@@ -356,7 +356,7 @@ func RestoreNativeArchiveUntil(source, destination string, until Until) error {
 	}
 	file := BackupFile{source, information}
 	chain := []BackupFile{file}
-	if !information.Full || !until.allows(information) {
+	if !information.Full || !until.Allows(information) {
 		files, _, err := BackupsIn(filepath.Dir(source))
 		if err != nil {
 			return err

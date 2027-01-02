@@ -46,9 +46,10 @@ type ClusterView interface {
 	// ID of the copies.
 	FetchUpstream(ctx context.Context, from ReplicaSource, path string) error
 	CheckUpstream(ctx context.Context, from ReplicaSource) (id string, err error)
-	// ReadSeed reads an archive in the seeds directory of a server, or the
-	// newest one of a database if the file has no name.
-	ReadSeed(ctx context.Context, server, file, database string) (io.ReadCloser, error)
+	// Seeds returns the archives in a folder of the seeds directory of a
+	// server, and ReadSeed reads one.
+	Seeds(ctx context.Context, server, folder string) ([]cypher.SeedFile, error)
+	ReadSeed(ctx context.Context, server, file string) (io.ReadCloser, error)
 }
 
 // CatalogCopy is the ID of the copies of the catalogs.

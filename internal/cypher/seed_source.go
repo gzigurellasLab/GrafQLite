@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -50,7 +51,7 @@ func CheckSeedURI(uri string) error {
 	switch {
 	case cloudstorage.IsURI(uri):
 		if strings.HasSuffix(parsed.Path, "/") {
-			return errors.New("it names a folder. Only a single archive is supported")
+			return cloudstorage.CheckFolder(uri)
 		}
 		return cloudstorage.Check(uri)
 	case parsed.Host == "" && scheme != "file":
@@ -106,6 +107,12 @@ func CheckArchiveFolder(uri string) error {
 	return fmt.Errorf("a folder cannot have an address with %s:", parsed.Scheme)
 }
 
+// SeedFile is an archive in a folder.
+type SeedFile struct {
+	Name, Address string
+	Modified      time.Time
+}
+
 // NewestArchive returns the address of the newest archive of a database in a
 // folder.
 func NewestArchive(ctx context.Context, folder, database string) (string, error) {
@@ -114,32 +121,83 @@ func NewestArchive(ctx context.Context, folder, database string) (string, error)
 		if err != nil {
 			return "", err
 		}
-		name, err := newestArchive(parsed.Path, database)
-		return filepath.Join(parsed.Path, name), err
+		folder = parsed.Path
+		files, err := archivesIn(os.DirFS(folder), ".")
+		if err != nil {
+			return "", err
+		}
+		newest, err := NewestOf(files, folder, database)
+		return filepath.Join(folder, newest.Name), err
 	}
-	entries, err := cloudstorage.List(ctx, folder, cloudOptions())
+	files, err := CloudArchives(ctx, folder, SeedOptions{})
 	if err != nil {
-		return "", fmt.Errorf("the folder %s: %w", folder, err)
+		return "", err
 	}
-	var newest cloudstorage.Entry
+	newest, err := NewestOf(files, folder, database)
+	return newest.Address, err
+}
+
+// CloudArchives returns the archives in a folder of cloud storage.
+func CloudArchives(ctx context.Context, folder string, given SeedOptions) ([]SeedFile, error) {
+	entries, err := cloudstorage.List(ctx, folder, given.cloud())
+	if err != nil {
+		return nil, fmt.Errorf("the folder %s: %w", folder, err)
+	}
+	var files []SeedFile
 	for _, entry := range entries {
-		address, err := url.Parse(entry.URI)
-		if err == nil && isArchiveOf(path.Base(address.Path), database) && isNewer(entry.Modified, entry.URI, newest.Modified, newest.URI) {
-			newest = entry
+		if address, err := url.Parse(entry.URI); err == nil && isArchiveName(address.Path) {
+			files = append(files, SeedFile{path.Base(address.Path), entry.URI, entry.Modified})
 		}
 	}
-	if newest.URI == "" {
-		return "", noArchive(folder, database)
-	}
-	return newest.URI, nil
+	return files, nil
 }
+
+// SeedArchives returns the archives in a folder of the seeds directory of this
+// server.
+func SeedArchives(root, folder string) ([]SeedFile, error) {
+	directory, err := os.OpenRoot(seedDirectory(root))
+	if err != nil {
+		return nil, err
+	}
+	defer directory.Close() //nolint:errcheck
+	return archivesIn(directory.FS(), path.Clean(folder))
+}
+
+func archivesIn(directory fs.FS, folder string) ([]SeedFile, error) {
+	entries, err := fs.ReadDir(directory, folder)
+	if err != nil {
+		return nil, err
+	}
+	var files []SeedFile
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() && isArchiveName(entry.Name()) {
+			files = append(files, SeedFile{entry.Name(), path.Join(folder, entry.Name()), info.ModTime()})
+		}
+	}
+	return files, nil
+}
+
+// NewestOf returns the newest archive of a database.
+func NewestOf(files []SeedFile, folder, database string) (newest SeedFile, err error) {
+	for _, file := range files {
+		if file.IsOf(database) && (newest.Name == "" || isNewer(file.Modified, file.Name, newest.Modified, newest.Name)) {
+			newest = file
+		}
+	}
+	if newest.Name == "" {
+		return newest, noArchive(folder, database)
+	}
+	return newest, nil
+}
+
+// IsOf accepts films.backup, and names such as
+// films-2026-01-01T10-20-30.backup, for the database films.
+func (f SeedFile) IsOf(database string) bool { return isArchiveOf(f.Name, database) }
 
 func noArchive(folder, database string) error {
 	return fmt.Errorf("the folder %s has no archive of database %s", folder, database)
 }
 
-// isArchiveOf accepts films.backup, and names such as
-// films-2026-01-01T10-20-30.backup, for the database films.
 func isArchiveOf(file, database string) bool {
 	rest, ours := strings.CutPrefix(strings.ToLower(file), strings.ToLower(database))
 	return ours && isArchiveName(rest) && (rest[0] == '.' || len(rest) > 1 && rest[0] == '-' && rest[1] >= '0' && rest[1] <= '9')
@@ -152,6 +210,12 @@ func isNewer(modified time.Time, name string, than time.Time, thanName string) b
 
 // SeedOptions are what CREATE DATABASE can say about a source at Amazon S3.
 type SeedOptions struct{ Region, Key, Secret string }
+
+func (o SeedOptions) cloud() cloudstorage.Options {
+	options := cloudOptions()
+	options.Region, options.Key, options.Secret = o.Region, o.Key, o.Secret
+	return options
+}
 
 // CloudFiles returns the addresses of the files in a folder of cloud storage.
 func CloudFiles(ctx context.Context, folder string) ([]string, error) {
@@ -169,9 +233,7 @@ func CloudFiles(ctx context.Context, folder string) ([]string, error) {
 // OpenSeed reads an archive that has another address than file: or server:.
 func OpenSeed(ctx context.Context, uri string, given SeedOptions) (io.ReadCloser, error) {
 	if cloudstorage.IsURI(uri) {
-		options := cloudOptions()
-		options.Region, options.Key, options.Secret = given.Region, given.Key, given.Secret
-		response, err := cloudstorage.Get(ctx, uri, options)
+		response, err := cloudstorage.Get(ctx, uri, given.cloud())
 		if err != nil {
 			return nil, err
 		}
@@ -219,48 +281,24 @@ func OpenSeed(ctx context.Context, uri string, given SeedOptions) (io.ReadCloser
 	return response.Body, nil
 }
 
-// OpenSeedFile opens an archive in the seeds directory of this server. Without
-// the name of a file, it finds the newest archive of a database there.
-func OpenSeedFile(root, file, database string) (*os.File, error) {
+// seedDirectory is where a server has archives for others.
+func seedDirectory(root string) string {
 	directory := settingNamed(seedDirectorySetting).current()
 	if !strings.HasPrefix(directory, "/") {
 		directory = root + "/" + directory
 	}
-	if file == "" {
-		newest, err := newestArchive(directory, database)
-		if err != nil {
-			return nil, err
-		}
-		file = newest
-	}
+	return directory
+}
+
+// OpenSeedFile opens an archive in the seeds directory of this server.
+func OpenSeedFile(root, file string) (*os.File, error) {
 	if !isArchiveName(file) && !strings.HasSuffix(strings.ToLower(file), ".dump") {
 		return nil, fmt.Errorf("%s does not end with .backup, .gqlb, or .dump", file)
 	}
-	return os.OpenInRoot(directory, file)
+	return os.OpenInRoot(seedDirectory(root), file)
 }
 
 func isArchiveName(file string) bool {
 	lower := strings.ToLower(file)
 	return strings.HasSuffix(lower, ".backup") || strings.HasSuffix(lower, ".gqlb")
-}
-
-// newestArchive returns the name of the newest archive of a database.
-func newestArchive(directory, database string) (string, error) {
-	files, err := os.ReadDir(directory)
-	if err != nil {
-		return "", err
-	}
-	var newest os.FileInfo
-	for _, file := range files {
-		if !isArchiveOf(file.Name(), database) {
-			continue
-		}
-		if info, err := file.Info(); err == nil && info.Mode().IsRegular() && (newest == nil || isNewer(info.ModTime(), info.Name(), newest.ModTime(), newest.Name())) {
-			newest = info
-		}
-	}
-	if newest == nil {
-		return "", noArchive(directory, database)
-	}
-	return newest.Name(), nil
 }

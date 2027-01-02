@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/consensus"
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
@@ -73,14 +74,29 @@ func (n *Node) handler() http.Handler {
 	mux.Handle("POST /promise", answer(n.givePromise))
 	mux.Handle("POST /join", answer(n.letJoin))
 	mux.Handle("POST /confirm", answer(n.confirmHere))
+	mux.Handle("POST /seeds", answer(n.listSeeds))
 	mux.HandleFunc("POST /seed", n.sendSeed)
 	mux.HandleFunc("POST /changes", n.sendChanges)
 	return mux
 }
 
 type seedRequest struct {
-	File     string `json:"file,omitempty"`
-	Database string `json:"database,omitempty"`
+	File   string `json:"file,omitempty"`
+	Folder string `json:"folder,omitempty"`
+}
+
+func (n *Node) listSeeds(wanted seedRequest) ([]cypher.SeedFile, error) {
+	return n.manager.SeedsHere(wanted.Folder)
+}
+
+// Seeds returns the archives in a folder of the seeds directory of another
+// server.
+func (n *Node) Seeds(ctx context.Context, server, folder string) ([]cypher.SeedFile, error) {
+	peer, live := n.livePeers()[server]
+	if !live {
+		return nil, errors.New("the server is unavailable")
+	}
+	return ask[[]cypher.SeedFile](ctx, n, peer.Addresses.Cluster, "seeds", seedRequest{Folder: folder})
 }
 
 func (n *Node) sendSeed(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +105,7 @@ func (n *Node) sendSeed(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	archive, err := n.manager.OpenSeedFile(wanted.File, wanted.Database)
+	archive, err := n.manager.OpenSeedFile(wanted.File)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -102,12 +118,12 @@ func (n *Node) sendSeed(w http.ResponseWriter, r *http.Request) {
 }
 
 // ReadSeed reads an archive in the seeds directory of another server.
-func (n *Node) ReadSeed(ctx context.Context, server, file, database string) (io.ReadCloser, error) {
+func (n *Node) ReadSeed(ctx context.Context, server, file string) (io.ReadCloser, error) {
 	peer, live := n.livePeers()[server]
 	if !live {
 		return nil, errors.New("the server is unavailable")
 	}
-	return send(ctx, n, peer.Addresses.Cluster, "seed", seedRequest{file, database})
+	return send(ctx, n, peer.Addresses.Cluster, "seed", seedRequest{File: file})
 }
 
 // answer makes a function one of the messages that a server understands.

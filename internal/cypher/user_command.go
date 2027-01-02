@@ -72,16 +72,23 @@ func (c *UserCommand) RemovedAuth(params Params) ([]any, error) {
 
 // commandValue evaluates an expression of a command, which can use parameters.
 func commandValue(expression Expr, params Params) (any, error) {
+	value, _, err := commandValues(expression, params)
+	return value, err
+}
+
+// commandValues also returns the value with the types that it has in Cypher,
+// such as DateTimeValue.
+func commandValues(expression Expr, params Params) (value, typed any, err error) {
 	projection := ReturnClause{Projection{Items: []ReturnItem{{Expr: expression, Alias: "value"}}}}
 	query := &Query{Clauses: []Clause{projection}}
 	if err := AnalyzeQuery(query); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	result, err := ExecParams(graph.New(), query, params)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return result.Rows[0][0], nil
+	return result.Rows[0][0], result.RawRows[0][0], nil
 }
 
 // ParseUserCommand reads a command that changes users, without its prefix. The

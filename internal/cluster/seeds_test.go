@@ -1,12 +1,14 @@
 package cluster
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 // writeFilms makes a database with two films in a file, and an archive of it.
@@ -105,6 +107,43 @@ func TestSeedsInTheDirectoryOfAServer(t *testing.T) {
 		s.expect(name, 2, filmsQuery, "[[Heat 2]]")
 	}
 	s.refuse(`CYPHER 5 CREATE DATABASE more OPTIONS {seedURI: 's3://bands/a.backup', seedCredentials: 'KEY;secret'}`, "not possible in a cluster")
+}
+
+// writeChain writes a full archive of a database of a cluster, and then one with
+// another film.
+func writeChain(t *testing.T, s *testServers, name string, folders ...string) {
+	t.Helper()
+	var parent *storage.BackupInformation
+	for day := 1; day < 3; day++ {
+		s.write(name, `CREATE (:Film)`)
+		leader := s.nodes[s.leaderOfCopy(name)]
+		archive, err := leader.openCopies()[leader.manager.CopiesOf(name)].database.OnlineBackup(true, parent)
+		must(t, err)
+		for _, folder := range folders {
+			file := filepath.Join(folder, fmt.Sprintf("%s-2027-01-0%dT10-00-00.backup", name, day))
+			must(t, os.WriteFile(file+".part", archive, 0o600))
+			must(t, os.Rename(file+".part", file))
+			information, err := storage.ReadBackupInformation(file)
+			must(t, err)
+			parent = &information
+		}
+	}
+}
+
+func TestSeedFromAChainOfAnotherServer(t *testing.T) {
+	s := newTestClusterWithClients(t, 3)
+	s.command(`CREATE DATABASE films TOPOLOGY 3 PRIMARIES WAIT 30 SECONDS`)
+	seeds := filepath.Join(s.roots[2], "seeds")
+	must(t, os.Mkdir(seeds, 0o700))
+	writeChain(t, s, "films", seeds)
+	server := s.command(`SHOW SERVERS YIELD * WHERE address = '` + s.addresses[2].Bolt + `' RETURN serverId`)[0]
+	for i, file := range []string{"", "films-2027-01-02T10-00-00.backup"} {
+		name := fmt.Sprintf("new%d", i)
+		s.command(`CYPHER 25 CREATE DATABASE ` + name + ` TOPOLOGY 3 PRIMARIES OPTIONS {seedURI: 'server://` + server + `/` + file + `'` +
+			[]string{`, seedSourceDatabase: 'films'`, ``}[i] + `} WAIT 30 SECONDS`)
+		s.write(name, `CREATE (:Film)`)
+		s.expect(name, 3, `MATCH (f:Film) RETURN count(f)`, "[[3]]")
+	}
 }
 
 func TestSeedsFromAClusterBeginANewHistory(t *testing.T) {
