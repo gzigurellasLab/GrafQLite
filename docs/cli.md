@@ -146,6 +146,7 @@ A field without text gives no property, and `""` gives an empty text.
 | `--array-delimiter CHAR` | the character between the parts of a list, `;` unless given |
 | `--vector-delimiter CHAR` | the character between the coordinates of a vector, `;` unless given |
 | `--quote CHAR` | the character around a field, `"` unless given |
+| `--input-encoding NAME` | the character set of the files with data, such as `ISO-8859-1`, `windows-1252`, or `UTF-16`; `UTF-8` unless given |
 | `--id-type TYPE` | `string`, `integer`, or `actual`, which makes the ids the internal numbers of the nodes; `string` unless given |
 | `--path-pattern-style STYLE` | the kind of patterns for files, see below |
 | `--trim-strings` | remove spaces around fields |

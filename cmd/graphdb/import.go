@@ -119,7 +119,7 @@ func importFlags(mode string, o *bulkimport.Options, settings *serveOptions) *fl
 	flags.StringVar(&o.Schema, "schema", "", "")
 	flags.BoolVar(&o.DryRun, "dry-run", false, "")
 	flags.Func("input-type", "", only("csv"))
-	flags.Func("input-encoding", "", only("UTF-8"))
+	flags.Func("input-encoding", "", o.SetEncoding)
 	flags.StringVar(&settings.configFile, "additional-config", "", "")
 	flags.BoolVar(&settings.expandCommands, "expand-commands", false, "")
 	// These say how Neo4j shall do its work.

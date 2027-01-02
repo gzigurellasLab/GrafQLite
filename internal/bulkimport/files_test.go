@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"encoding/binary"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 func TestFilePatterns(t *testing.T) {
@@ -159,4 +161,39 @@ func TestSplitFiles(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", text, got, want)
 		}
 	}
+}
+
+func TestImportOfOtherEncodings(t *testing.T) {
+	for name, text := range map[string]string{
+		"UTF-8":        "id:ID,name\n1,Zo\u00eb\n",
+		"ISO-8859-1":   "id:ID,name\n1,Zo\xeb\n",
+		"latin1":       "id:ID,name\n1,Zo\xeb\n",
+		"windows-1252": "id:ID,name\n1,Zo\xeb\n",
+		"IBM850":       "id:ID,name\n1,Zo\x89\n",
+		"UTF-16LE":     littleEndian("id:ID,name\n1,Zo\u00eb\n"),
+		"utf-16":       "\xff\xfe" + littleEndian("id:ID,name\n1,Zo\u00eb\n"),
+	} {
+		i := newTestImport(t).nodes("A", text)
+		if err := i.options.SetEncoding(name); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if got, want := i.run(), []string{`0 :A id="1" name="Zoë"`}; !slices.Equal(got, want) {
+			t.Errorf("%s: got %q, want %q", name, got, want)
+		}
+	}
+	options := DefaultOptions()
+	for _, name := range []string{"latin99", "", "UTF-7"} {
+		if err := options.SetEncoding(name); err == nil || !strings.Contains(err.Error(), "is not a character set that gql can read") {
+			t.Errorf("%q: error %v", name, err)
+		}
+	}
+}
+
+func littleEndian(text string) string {
+	var out []byte
+	for _, unit := range utf16.Encode([]rune(text)) {
+		out = binary.LittleEndian.AppendUint16(out, unit)
+	}
+	return string(out)
 }

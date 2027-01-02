@@ -174,7 +174,7 @@ const usageText = `usage:
 	gql import full <file.gqlite> [--nodes [LABEL[:LABEL]...=]FILE[,FILE]...]...
 	                [--relationships [TYPE=]FILE[,FILE]...]...
 	                [--delimiter CHAR] [--array-delimiter CHAR] [--vector-delimiter CHAR]
-	                [--quote CHAR] [--id-type string|integer|actual] [--trim-strings]
+	                [--quote CHAR] [--id-type string|integer|actual] [--input-encoding NAME] [--trim-strings]
 	                [--ignore-empty-strings] [--ignore-extra-columns] [--legacy-style-quoting]
 	                [--multiline-fields true|false|FILE[,FILE]...] [--auto-skip-subsequent-headers] [--overwrite-destination]
 	                [--skip-duplicate-nodes] [--skip-bad-relationships] [--bad-tolerance N]
