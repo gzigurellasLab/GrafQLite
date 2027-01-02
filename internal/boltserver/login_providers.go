@@ -104,6 +104,13 @@ func (s *Server) definesAuthProvider(name string) bool {
 	return s.providers.authenticates(strings.ToLower(name))
 }
 
+// needsLocalUser tells if logins of other systems belong to users of this server.
+func (s *Server) needsLocalUser() bool {
+	s.usersMu.RLock()
+	defer s.usersMu.RUnlock()
+	return s.providers.NeedsLocalUser
+}
+
 // outsider is a client whose login another system has checked.
 type outsider struct {
 	Provider string         `json:"provider"` // such as oidc-okta
