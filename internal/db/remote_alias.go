@@ -715,7 +715,7 @@ func beginRemoteAliasTransactionWithBearer(alias remoteAlias, metadata map[strin
 	session := driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: alias.Database, AccessMode: accessMode})
 	configurers := []func(*neo4j.TransactionConfig){}
 	if metadata != nil {
-		configurers = append(configurers, neo4j.WithTxMetadata(metadata))
+		configurers = append(configurers, neo4j.WithTxMetadata(remoteParams(metadata)))
 	}
 	tx, err := session.BeginTransaction(ctx, configurers...)
 	if err != nil {
@@ -746,7 +746,7 @@ func (alias remoteAlias) query(query string, params cypher.Params) (*cypher.Resu
 	defer session.Close(ctx)
 	configurers := []func(*neo4j.TransactionConfig){}
 	if metadata, ok := params[cypher.TransactionMetadataParam].(map[string]any); ok {
-		configurers = append(configurers, neo4j.WithTxMetadata(metadata))
+		configurers = append(configurers, neo4j.WithTxMetadata(remoteParams(metadata)))
 	}
 	result, err := session.Run(ctx, remoteQueryLanguage(query, alias.DefaultLanguage), remoteParams(params), configurers...)
 	if err != nil {

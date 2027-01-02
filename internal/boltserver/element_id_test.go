@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
 )
@@ -88,5 +89,28 @@ func TestElementIDsOfTheDriverAreThoseOfCypher(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Typed values in the metadata of a transaction reach a remote database.
+func TestRemoteAliasGetsTheMetadataOfATransaction(t *testing.T) {
+	connect, run := compositeServerWithDrivers(t)
+	driver := connect("neo4j")
+	if got := run("system", `CREATE ALIAS far FOR DATABASE old AT 'bolt://`+driver.Target().Host+`' USER neo4j PASSWORD 'password' DRIVER {ssl_enforced: false}`); got != "" {
+		t.Fatal(got)
+	}
+	metadata := neo4j.WithTxMetadata(map[string]any{"day": neo4j.DateOf(time.Date(2026, 5, 4, 0, 0, 0, 0, time.UTC))})
+	session := driver.NewSession(neo4j.SessionConfig{DatabaseName: "far"})
+	defer session.Close()
+	if got := rowsText(session.Run(`CALL tx.getMetaData() YIELD metadata RETURN metadata.day.month`, nil, metadata)); got != "5" {
+		t.Errorf("metadata of a query: %s", got)
+	}
+	transaction, err := session.BeginTransaction(metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer transaction.Close()
+	if got := rowsText(transaction.Run(`CALL tx.getMetaData() YIELD metadata RETURN metadata.day.month`, nil)); got != "5" {
+		t.Errorf("metadata of a transaction: %s", got)
 	}
 }
