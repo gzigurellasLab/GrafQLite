@@ -131,7 +131,7 @@ var ctxFns = map[string]func(*EvalCtx, []any) (any, error){
 	"localtime.realtime":   fnLocalTime,
 	"duration":             fnDuration,
 	"range":                fnRangeCtx,
-	"elementid":            fnElementIDWithContext,
+	"elementid":            fnElementID,
 	"db.namefromelementid": fnDatabaseNameFromElementID,
 	"endnode":              fnEndNode, "startnode": fnStartNode,
 }

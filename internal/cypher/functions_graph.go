@@ -81,34 +81,28 @@ func fnNullIf(args []any) (any, error) {
 	return args[0], nil
 }
 
-func fnElementID(args []any) (any, error) {
+// ElementID returns what elementId() returns in a database.
+func ElementID(database string, id uint64) string {
+	if database == "" {
+		return strconv.FormatInt(int64(id), 10)
+	}
+	return "gql1:" + base64.RawURLEncoding.EncodeToString([]byte(database)) + ":" + strconv.FormatInt(int64(id), 10)
+}
+
+func fnElementID(ctx *EvalCtx, args []any) (any, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("cypher: elementId() takes one argument")
 	}
-	switch t := args[0].(type) {
+	database, _ := ctx.params[ResolvedDatabaseParam].(string)
+	switch element := args[0].(type) {
 	case *graph.Node:
-		return fmt.Sprintf("%d", int64(t.ID)), nil
+		return ElementID(database, element.ID), nil
 	case *graph.Relationship:
-		return fmt.Sprintf("%d", int64(t.ID)), nil
+		return ElementID(database, element.ID), nil
 	case nil:
 		return nil, nil
 	}
 	return nil, needsEntity(args[0])
-}
-
-// ElementID returns what elementId() returns in a database.
-func ElementID(database string, id uint64) string {
-	return "gql1:" + base64.RawURLEncoding.EncodeToString([]byte(database)) + ":" + strconv.FormatInt(int64(id), 10)
-}
-
-func fnElementIDWithContext(ctx *EvalCtx, args []any) (any, error) {
-	value, err := fnElementID(args)
-	database, _ := ctx.params[ResolvedDatabaseParam].(string)
-	if err != nil || value == nil || database == "" {
-		return value, err
-	}
-	id, err := strconv.ParseInt(value.(string), 10, 64)
-	return ElementID(database, uint64(id)), err
 }
 
 func fnDatabaseNameFromElementID(ctx *EvalCtx, args []any) (any, error) {
