@@ -225,6 +225,24 @@ func (g *Graph) Neighbors(id uint64, dir Direction, typ string) []*Relationship 
 	return g.e.GetNeighbors(id, dir, typ)
 }
 
+// Degree returns the number of relationships of a node that have one of the
+// types, or any type if there are none.
+func (g *Graph) Degree(id uint64, dir Direction, types []string) int {
+	if s, ok := g.e.(interface {
+		Degree(id uint64, dir Direction, types []string) int
+	}); ok {
+		return s.Degree(id, dir, types)
+	}
+	if len(types) == 0 {
+		return len(g.e.GetNeighbors(id, dir, ""))
+	}
+	count := 0
+	for _, name := range slices.Compact(slices.Sorted(slices.Values(types))) {
+		count += len(g.e.GetNeighbors(id, dir, name))
+	}
+	return count
+}
+
 // RelationshipsBetweenNodes returns relationships matching a bound endpoint
 // pair when the storage engine has a direct endpoint index. The boolean is
 // false when callers should use the ordinary adjacency cursor instead.

@@ -238,6 +238,26 @@ func (s *InMemoryStorage) GetNeighbors(id uint64, dir Direction, typ string) []*
 	return found
 }
 
+// Degree counts relationships without collecting them.
+func (s *InMemoryStorage) Degree(id uint64, dir Direction, types []string) (count int) {
+	add := func(relID uint64) {
+		if len(types) == 0 || slices.Contains(types, s.GetRel(relID).Type) {
+			count++
+		}
+	}
+	if dir != Incoming {
+		incident(s.out, id, func(_, relID uint64) { add(relID) })
+	}
+	if dir != Outgoing {
+		incident(s.in, id, func(other, relID uint64) {
+			if dir == Incoming || other != id { // a loop is also outgoing
+				add(relID)
+			}
+		})
+	}
+	return count
+}
+
 func sortByID(relationships []*Relationship) {
 	slices.SortFunc(relationships, func(a, b *Relationship) int { return cmp.Compare(a.ID, b.ID) })
 }

@@ -147,13 +147,8 @@ func storedRowCount(g *graph.Graph, clauses []Clause, input row, params Params) 
 		return 0, false
 	}
 	if returned, ok := clauses[len(clauses)-1].(ReturnClause); ok {
-		if returned.Distinct || returned.Skip != nil || returned.Limit != nil {
+		if !keepsRows(returned) {
 			return 0, false
-		}
-		for _, item := range returned.Items {
-			if _, variable := item.Expr.(VarExpr); !variable {
-				return 0, false
-			}
 		}
 		clauses = clauses[:len(clauses)-1]
 	}
