@@ -30,7 +30,7 @@ const CatalogCopy = "system"
 type CopyState struct {
 	Online  bool         `json:"online,omitempty"` // queries can use it
 	Leads   bool         `json:"leads,omitempty"`
-	LSN     uint64       `json:"lsn,omitempty"`
+	Version uint64       `json:"version,omitempty"` // see DB.Version
 	Info    DatabaseInfo `json:"info"`
 	Started time.Time    `json:"started,omitzero"`
 	Failure string       `json:"failure,omitempty"`
@@ -38,8 +38,8 @@ type CopyState struct {
 
 // CopyState describes an open copy.
 func (d *DB) CopyState() CopyState {
-	lsn, _ := d.LastCommittedLSN()
-	return CopyState{LSN: lsn, Info: d.Info(), Started: d.started}
+	version, _ := d.Version()
+	return CopyState{Version: version, Info: d.Info(), Started: d.started}
 }
 
 // clusterStatusesLocked describes the copies of a database, each on its server.
@@ -55,7 +55,7 @@ func (m *Manager) clusterStatusesLocked(status DatabaseStatus, database *Cluster
 		one.ServerID = member.Server
 		state, known := m.cluster.copyOn(member.Server, id)
 		if known {
-			latest = max(latest, state.LSN)
+			latest = max(latest, state.Version)
 		}
 		switch {
 		case !m.cluster.isLive(member.Server):
@@ -75,7 +75,7 @@ func (m *Manager) clusterStatusesLocked(status DatabaseStatus, database *Cluster
 			} else {
 				status.Secondaries++
 			}
-			one.ID, one.Started, one.StatusMessage, one.Transaction = state.Info.ID, state.Started, state.Failure, state.LSN
+			one.ID, one.Started, one.StatusMessage, one.Transaction = state.Info.ID, state.Started, state.Failure, state.Version
 			one.Created, _ = time.Parse(time.RFC3339Nano, state.Info.CreationDate)
 			switch {
 			case state.Failure != "":

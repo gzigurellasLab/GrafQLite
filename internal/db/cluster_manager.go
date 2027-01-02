@@ -248,7 +248,13 @@ func (m *Manager) InCluster() bool { return m.cluster != nil }
 
 // CatalogState describes the copy of the catalogs on this server.
 func (m *Manager) CatalogState() CopyState {
-	return CopyState{Online: true, LSN: m.cluster.file.LSN(), Started: m.cluster.started}
+	return CopyState{Online: true, Version: m.cluster.file.Version(), Started: m.cluster.started}
+}
+
+// CatalogVersion returns the number of the last change of the catalogs, and
+// whether commands see it already.
+func (m *Manager) CatalogVersion() (version uint64, visible bool) {
+	return m.cluster.file.Version(), m.cluster.file.SchemaIsCurrent()
 }
 
 // ClusterDatabases returns where the databases are.

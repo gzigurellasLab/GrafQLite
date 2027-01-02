@@ -243,7 +243,12 @@ func (s *Server) dispatchRun(w *bufio.Writer, cs *connState, ps *bolt.PackStruct
 		parameters, _ := fieldAt(ps, 1).(map[string]any)
 		s.awaitStatementDatabases(s.requestedDatabase(cs, fieldAt(ps, 2)), statement, parameters)
 	}
-	err = s.selectDatabase(cs, fieldAt(ps, 2))
+	if implicitTransaction {
+		err = s.awaitCatalogs(cs)
+	}
+	if err == nil {
+		err = s.selectDatabase(cs, fieldAt(ps, 2))
+	}
 	if err == nil && implicitTransaction {
 		err = s.checkBookmark(cs)
 	}
@@ -662,7 +667,9 @@ func (s *Server) dispatchTransaction(w *bufio.Writer, cs *connState, ps *bolt.Pa
 			return true
 		}
 		s.awaitPendingDatabases(s.requestedDatabase(cs, fieldAt(ps, 0)))
-		err = s.selectDatabase(cs, fieldAt(ps, 0))
+		if err = s.awaitCatalogs(cs); err == nil {
+			err = s.selectDatabase(cs, fieldAt(ps, 0))
+		}
 		if err == nil {
 			err = s.checkBookmark(cs)
 		}

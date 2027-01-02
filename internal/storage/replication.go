@@ -134,6 +134,18 @@ func (s *SingleFileStore) Applied() uint64 {
 	return max(s.replication.version, s.replication.applied)
 }
 
+// Version returns the number of the last change. In a cluster, all copies have
+// the same number for it, and changes of the metadata count too. Otherwise, it
+// is the LSN.
+func (s *SingleFileStore) Version() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.replication.marked {
+		return s.replication.version
+	}
+	return s.lsn
+}
+
 // ForeignLSN returns the version of the graph after the last change by another
 // store. The locks of this one did not hold it off.
 func (s *SingleFileStore) ForeignLSN() uint64 {
@@ -148,6 +160,14 @@ func (s *SingleFileStore) SchemaVersion() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.replication.schema
+}
+
+// SchemaIsCurrent tells whether the database has read all changes of the
+// metadata.
+func (s *SingleFileStore) SchemaIsCurrent() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.replication.read >= s.replication.schema
 }
 
 // SchemaIsRead allows writes again. They would otherwise overwrite a change of
