@@ -17,6 +17,7 @@ const (
 	ForwardedHostsSetting   = "server.http.x_forward.allow_hosts"
 	ForwardedProxiesSetting = "server.http.x_forward.allow_proxies"
 	ForwardedPrivateSetting = "server.http.x_forward.private_ips_enabled"
+	olderAPIIdleSetting     = "server.http.transaction_idle_timeout"
 	queryAPIIdleSetting     = "server.queryapi.transaction_idle_timeout"
 
 	// Values of HTTPModulesSetting and HTTPTransportsSetting.
@@ -30,6 +31,8 @@ const (
 var httpSettings = []setting{
 	{name: queryAPIIdleSetting, value: "1m", valid: aDuration("", 0), used: true,
 		description: "How long a transaction of the Query API can be without requests before it ends."},
+	{name: olderAPIIdleSetting, value: "30s", valid: aDuration("", 0), used: true,
+		description: "The same for a transaction of the HTTP API before the Query API."},
 	{name: HTTPModulesSetting, value: "TRANSACTIONAL_ENDPOINTS,UNMANAGED_EXTENSIONS,BROWSER,ENTERPRISE_MANAGEMENT_ENDPOINTS,QUERY_API_ENDPOINTS", used: true,
 		valid:       setOf(OlderAPIModule, "UNMANAGED_EXTENSIONS", "BROWSER", ClusterModule, QueryAPIModule),
 		description: "What the server answers over HTTP. QUERY_API_ENDPOINTS is the Query API, TRANSACTIONAL_ENDPOINTS the HTTP API before it, and ENTERPRISE_MANAGEMENT_ENDPOINTS the questions about a cluster. The others have no effect."},
@@ -62,6 +65,9 @@ func containsFold(names []string, name string) bool {
 
 // SettingHas reports whether the list in a setting has a name.
 func SettingHas(setting, name string) bool { return containsFold(SettingList(setting), name) }
+
+// OlderAPIIdleTimeout is QueryAPIIdleTimeout for the HTTP API before the Query API.
+func OlderAPIIdleTimeout() time.Duration { return durationSetting(olderAPIIdleSetting) }
 
 // QueryAPIIdleTimeout returns when a transaction without requests ends.
 func QueryAPIIdleTimeout() time.Duration { return durationSetting(queryAPIIdleSetting) }

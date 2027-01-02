@@ -160,7 +160,6 @@ server.fleet_discovery.broadcast_interval
 server.fleet_discovery.broadcast_interval_jitter
 server.fleet_discovery.enabled
 server.fleet_discovery.port
-server.http.transaction_idle_timeout
 server.jvm.additional
 server.logs.config
 server.logs.debug.enabled

@@ -32,6 +32,7 @@ func TestDiscovery(t *testing.T) {
 		want := map[string]any{
 			"bolt_routing": "neo4j://" + test.bolt, "bolt_direct": "bolt://" + test.bolt,
 			"query": test.web + "/db/{databaseName}/query/v2", "query_api": test.web + "/db/{databaseName}/query/v{queryApiMajorVersion}",
+			"transaction":        test.web + "/db/{databaseName}/tx",
 			"query_api_versions": []any{"2.1"}, "neo4j_version": "2026.11.0", "neo4j_edition": "community",
 		}
 		if test.config.InCluster {
