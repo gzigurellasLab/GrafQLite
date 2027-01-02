@@ -23,6 +23,7 @@ const (
 	RoutingAdvertisedSetting       = "server.routing.advertised_address"
 	RoutingTimeoutSetting          = "dbms.routing.driver.connection.connect_timeout"
 	BoltListenSetting              = "server.bolt.listen_address"
+	BoltTLSSetting                 = "server.bolt.tls_level"
 	BoltAdvertisedSetting          = "server.bolt.advertised_address"
 	DefaultListenSetting           = "server.default_listen_address"
 	DefaultAdvertisedSetting       = "server.default_advertised_address"
@@ -103,7 +104,7 @@ func LeaderTag(database string) string {
 const serviceAccount = "/var/run/secrets/kubernetes.io/serviceaccount/"
 
 // PolicySettings returns how the names of the settings begin that encrypt the
-// connections of a kind: cluster or https.
+// connections of a kind: bolt, cluster, or https.
 func PolicySettings(kind string) string { return "dbms.ssl.policy." + kind + "." }
 
 // certificateSettings returns the settings that encrypt the connections of a kind.
@@ -136,6 +137,14 @@ var clusterPolicySettings = certificateSettings("cluster",
 	"Whether the servers of a cluster encrypt their connections, and show each other their certificates.",
 	"The directory of the certificates that the server trusts. Who has a key for one of them, or for one that they signed, can read and change all databases.",
 	"REQUIRE", "Whether a server that connects to this one must show its certificate. With another value than REQUIRE, everybody can connect.")
+
+var boltPolicySettings = append([]setting{
+	{name: BoltTLSSetting, value: "DISABLED", valid: oneOf("REQUIRED", "OPTIONAL", "DISABLED"), used: true,
+		description: "Whether the connections of clients are encrypted: all (REQUIRED), none (DISABLED), or as each client wants (OPTIONAL)."},
+}, certificateSettings("bolt",
+	"Whether the server has a certificate for clients. "+BoltTLSSetting+" needs it.",
+	"The directory of the certificates that the server trusts when clients show theirs. It need not exist unless they have to.",
+	"OPTIONAL", "Whether clients must show a certificate, in addition to their user and password.")...)
 
 var httpsPolicySettings = certificateSettings("https",
 	"Whether the server has a certificate for HTTPS. "+HTTPSSetting+" needs it.",

@@ -90,6 +90,22 @@ ones and run `CALL dbms.security.reloadTLS()` as administrator. New connections
 use the new certificate. If the files are not valid, the call fails and the
 server keeps the old certificate.
 
+The settings of Neo4j can take the place of the two options:
+
+```sh
+gql serve ./people.gqlite --listen 0.0.0.0 --user gql --password 'use-a-secret' \
+  --setting server.bolt.tls_level=REQUIRED \
+  --setting dbms.ssl.policy.bolt.enabled=true \
+  --setting dbms.ssl.policy.bolt.base_directory=./certificates
+```
+
+The directory has the files `private.key` and `public.crt`. With
+`server.bolt.tls_level=OPTIONAL`, the server also takes connections without
+encryption. With `dbms.ssl.policy.bolt.client_auth=REQUIRE`, clients need a
+certificate too, which one in the directory `trusted` has signed. The directory
+`revoked` can have lists of revoked certificates. The other settings of
+`dbms.ssl.policy.bolt.` are those of a [cluster](clustering.md#settings).
+
 The web editor has write access and does not add authentication, so keep it on
 loopback or place it behind an appropriately secured network boundary.
 
