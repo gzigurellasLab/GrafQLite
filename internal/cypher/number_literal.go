@@ -66,6 +66,28 @@ func numberLiteral(text string) any {
 	return wrongNumber{"invalid literal number", format}
 }
 
+// literalInText returns the number of a text that has it as in a query, such as
+// 0x1F or - 1_000.
+func literalInText(text string) (any, bool) {
+	text = strings.TrimSpace(text)
+	unsigned := strings.TrimPrefix(text, "-")
+	negative := unsigned != text
+	switch number := numberLiteral(strings.TrimSpace(unsigned)).(type) {
+	case int64:
+		if negative {
+			number = -number
+		}
+		return number, true
+	case float64:
+		if negative {
+			number = -number
+		}
+		return number, true
+	default:
+		return int64(math.MinInt64), negative && number == int64OverflowMag
+	}
+}
+
 func integerLiteral(digits string, base int) any {
 	value, err := strconv.ParseUint(digits, base, 64)
 	switch {

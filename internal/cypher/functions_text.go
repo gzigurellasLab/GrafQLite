@@ -458,8 +458,9 @@ func fnToInteger(args []any) (any, error) {
 			integer := new(big.Int).Quo(rational.Num(), rational.Denom())
 			return integer.Int64(), nil
 		}
-		// Only decimal integer/floating strings are valid here; ParseFloat also
-		// accepts hexadecimal floats and non-finite names that Neo4j maps to null.
+		if number, ok := literalInText(text); ok {
+			return fnToInteger([]any{number})
+		}
 		return nil, nil
 	default:
 		return nil, needsOther(args[0], "a String, Float, Integer or Boolean", "STRING, FLOAT, INTEGER or BOOLEAN")
@@ -481,6 +482,9 @@ func fnToFloat(args []any) (any, error) {
 	case string:
 		if number, ok := parseFloat(v); ok {
 			return number, nil
+		}
+		if number, ok := literalInText(v); ok {
+			return fnToFloat([]any{number})
 		}
 		return nil, nil
 	default:
