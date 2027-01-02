@@ -38,5 +38,6 @@ func (s savedSchema) catalog() *graph.IndexCatalog {
 	for _, index := range s.vector {
 		catalog.PutVector(index)
 	}
+	catalog.ForgetCreated()
 	return catalog
 }

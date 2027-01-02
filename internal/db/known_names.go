@@ -60,6 +60,9 @@ func (d *DB) HasPropertyKey(name string) bool {
 	return d.allPropertyKeysLocked()[name]
 }
 
+// UsageOfIndexes returns what is known of each kind of index, such as RANGE.
+func (d *DB) UsageOfIndexes() map[string]graph.KindUsage { return d.catalog.UsageOfKinds() }
+
 // PropertyKeyCount returns how many property keys the data has or had.
 func (d *DB) PropertyKeyCount() int {
 	d.known.mu.Lock()

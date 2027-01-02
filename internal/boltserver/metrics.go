@@ -186,7 +186,14 @@ func graphMetrics(database *db.DB) []metrics.Metric {
 	version, _ := database.Version()
 	all, graph := storeSize(database.Path())
 	checkpoints := database.Checkpoints()
-	return []metrics.Metric{
+	var result []metrics.Metric
+	for kind, usage := range database.UsageOfIndexes() {
+		kind = strings.ToLower(kind)
+		result = append(result,
+			counter("index."+kind+".queried", "The number of times that queries read a "+kind+" index.", usage.Reads),
+			counter("index."+kind+".populated", "The number of "+kind+" indexes that were created since the database started.", usage.Created))
+	}
+	return append(result,
 		gauge("neo4j.count.node", "The number of nodes.", stats.Nodes),
 		gauge("neo4j.count.relationship", "The number of relationships.", stats.Relationships),
 		gauge("neo4j.count.relationship_types", "The number of relationship types.", len(stats.Types)),
@@ -197,11 +204,11 @@ func graphMetrics(database *db.DB) []metrics.Metric {
 		counter("transaction.last_committed_tx_id", "The number of the last transaction that wrote.", version),
 		counter("transaction.last_closed_tx_id", "The number of the last transaction that wrote.", version),
 		counter("check_point.events", "The number of checkpoints since the database started.", checkpoints.Number),
-		{Name: "check_point.total_time", Kind: metrics.Counter, Help: "The milliseconds that they took.", Value: checkpoints.Total.Seconds() * 1000},
-		{Name: "check_point.duration", Kind: metrics.Gauge, Help: "The milliseconds that the last one took.", Value: checkpoints.Last.Seconds() * 1000},
+		metrics.Metric{Name: "check_point.total_time", Kind: metrics.Counter, Help: "The milliseconds that they took.", Value: checkpoints.Total.Seconds() * 1000},
+		metrics.Metric{Name: "check_point.duration", Kind: metrics.Gauge, Help: "The milliseconds that the last one took.", Value: checkpoints.Last.Seconds() * 1000},
 		gauge("store.size.full", "The bytes of all files.", all),
 		gauge("store.size.database", "The bytes of the files without separate transaction logs.", graph),
-	}
+	)
 }
 
 // storeSize returns the size of a database, which is a file or a directory.

@@ -65,6 +65,7 @@ type IndexCatalog struct {
 	fulltext map[string]FulltextIndex
 	vector   map[string]VectorIndex
 	reads    map[string]*indexReads // by the names of the indexes
+	kinds    map[string]*kindCounts // does not change
 }
 
 func (c *IndexCatalog) SetPropertyIndexes(indexes []PropertyIndex) {
@@ -383,7 +384,7 @@ func (c *IndexCatalog) findPropertyIndex(entityType, token string, values map[st
 }
 
 func NewIndexCatalog() *IndexCatalog {
-	return &IndexCatalog{fulltext: map[string]FulltextIndex{}, vector: map[string]VectorIndex{}}
+	return &IndexCatalog{fulltext: map[string]FulltextIndex{}, vector: map[string]VectorIndex{}, kinds: newKindCounts()}
 }
 
 // CopyFrom replaces the whole catalog at once.

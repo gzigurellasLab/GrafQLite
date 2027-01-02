@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -13,7 +14,16 @@ type IndexUsage struct {
 	Since    time.Time
 }
 
+// KindUsage is about all indexes of a kind, also those that are gone.
+type KindUsage struct {
+	Reads   uint64
+	Created uint64 // since the database is open
+}
+
+type kindCounts struct{ reads, created atomic.Uint64 }
+
 type indexReads struct {
+	kind  string
 	count atomic.Uint64
 	last  atomic.Int64 // in Unix milliseconds
 	since time.Time
@@ -33,31 +43,43 @@ func lookupName(entityType string) string {
 	return nodeLookup
 }
 
+// newKindCounts returns the counts of each kind of index.
+func newKindCounts() map[string]*kindCounts {
+	kinds := map[string]*kindCounts{}
+	for _, kind := range []string{"FULLTEXT", "LOOKUP", "POINT", "RANGE", "TEXT", "VECTOR"} {
+		kinds[kind] = &kindCounts{}
+	}
+	return kinds
+}
+
 // trackReads forgets the reads of indexes that are gone, and begins to count
 // those of new ones. Known has reads of other catalogs, or is nil. The caller
 // holds mu.
 func (c *IndexCatalog) trackReads(known map[string]*indexReads) {
 	now, reads := time.Now(), map[string]*indexReads{}
-	track := func(name string) {
-		switch {
-		case c.reads[name] != nil:
-			reads[name] = c.reads[name]
-		case known[name] != nil:
-			reads[name] = known[name]
-		default:
-			reads[name] = &indexReads{since: now}
+	track := func(name, kind string) {
+		if reads[name] = c.reads[name]; reads[name] != nil {
+			return
+		}
+		c.kinds[kind].created.Add(1)
+		if reads[name] = known[name]; reads[name] == nil {
+			reads[name] = &indexReads{kind: kind, since: now}
 		}
 	}
-	track(nodeLookup)
-	track(relationshipLookup)
+	track(nodeLookup, "LOOKUP")
+	track(relationshipLookup, "LOOKUP")
 	for _, index := range c.property {
-		track(index.Name)
+		kind := strings.ToUpper(index.Type)
+		if c.kinds[kind] == nil {
+			kind = "RANGE"
+		}
+		track(index.Name, kind)
 	}
 	for name := range c.fulltext {
-		track(name)
+		track(name, "FULLTEXT")
 	}
 	for name := range c.vector {
-		track(name)
+		track(name, "VECTOR")
 	}
 	c.reads = reads
 }
@@ -72,6 +94,7 @@ func (c *IndexCatalog) CountReads(name string, times int) {
 	c.mu.RUnlock()
 	if reads != nil {
 		reads.count.Add(uint64(times))
+		c.kinds[reads.kind].reads.Add(uint64(times))
 		reads.last.Store(time.Now().UnixMilli())
 	}
 }
@@ -98,4 +121,21 @@ func (c *IndexCatalog) Usage(name string) (usage IndexUsage, known bool) {
 // LookupUsage is Usage for the index that CountLookup counts.
 func (c *IndexCatalog) LookupUsage(entityType string) (usage IndexUsage, known bool) {
 	return c.Usage(lookupName(entityType))
+}
+
+// ForgetCreated makes the indexes of a database that was just opened no new
+// ones.
+func (c *IndexCatalog) ForgetCreated() {
+	for _, kind := range c.kinds {
+		kind.created.Store(0)
+	}
+}
+
+// UsageOfKinds returns the counts of RANGE and the other kinds of indexes.
+func (c *IndexCatalog) UsageOfKinds() map[string]KindUsage {
+	usage := map[string]KindUsage{}
+	for name, kind := range c.kinds {
+		usage[name] = KindUsage{kind.reads.Load(), kind.created.Load()}
+	}
+	return usage
 }
