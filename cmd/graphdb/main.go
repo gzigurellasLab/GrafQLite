@@ -397,7 +397,7 @@ func cmdServe(args []string) {
 	defer d.Close()
 	var srv *boltserver.Server
 	users := options.users()
-	if err := validateServeSecurity(options.listen, users); err != nil {
+	if err := validateServeSecurity(options.addresses(), users); err != nil {
 		fatal(err)
 	}
 	if len(users) != 0 {
@@ -408,7 +408,7 @@ func cmdServe(args []string) {
 	if err := srv.UseLoginSettings(); err != nil {
 		fatal(err)
 	}
-	ln, err := options.openListener(srv)
+	listeners, err := options.openListeners(srv)
 	if err != nil {
 		fatal(err)
 	}
@@ -429,8 +429,7 @@ func cmdServe(args []string) {
 		defer webLn.Close()
 		fmt.Printf("Web UI listening on http://%s (database: %s)\n", webLn.Addr(), d.Path())
 	}
-	fmt.Printf("Bolt server listening on %s (database: %s)\n", ln.Addr(), d.Path())
-	if err := srv.Serve(ln); err != nil {
+	if err := serveBolt(srv, listeners, "database: "+d.Path()); err != nil {
 		fatal(err)
 	}
 }
@@ -479,7 +478,7 @@ func cmdServeRoot(args []string) {
 	}
 	var srv *boltserver.Server
 	users := options.users()
-	if err := validateServeSecurity(options.listen, users); err != nil {
+	if err := validateServeSecurity(options.addresses(), users); err != nil {
 		fatal(err)
 	}
 	if len(users) != 0 {
@@ -490,7 +489,7 @@ func cmdServeRoot(args []string) {
 	if err := srv.UseLoginSettings(); err != nil {
 		fatal(err)
 	}
-	ln, err := options.openListener(srv)
+	listeners, err := options.openListeners(srv)
 	if err != nil {
 		fatal(err)
 	}
@@ -503,20 +502,24 @@ func cmdServeRoot(args []string) {
 		}
 		node.Start()
 	}
-	fmt.Printf("Bolt server listening on %s (database root: %s)\n", ln.Addr(), m.Root())
-	if err := srv.Serve(ln); err != nil {
+	if err := serveBolt(srv, listeners, "database root: "+m.Root()); err != nil {
 		fatal(err)
 	}
 }
 
-func validateServeSecurity(listen string, users map[string]boltserver.User) error {
-	if len(users) != 0 || listen == "localhost" || listen == "127.0.0.1" || listen == "::1" {
-		return nil
+func validateServeSecurity(addresses []string, users map[string]boltserver.User) error {
+	for _, address := range addresses {
+		listen, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		ip := net.ParseIP(listen)
+		if len(users) != 0 || listen == "localhost" || ip != nil && ip.IsLoopback() {
+			continue
+		}
+		return fmt.Errorf("refusing unauthenticated non-loopback Bolt bind %q; configure --user/--password (and TLS for untrusted networks)", listen)
 	}
-	if ip := net.ParseIP(listen); ip != nil && ip.IsLoopback() {
-		return nil
-	}
-	return fmt.Errorf("refusing unauthenticated non-loopback Bolt bind %q; configure --user/--password (and TLS for untrusted networks)", listen)
+	return nil
 }
 
 func fatal(err error) {

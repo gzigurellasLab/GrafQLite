@@ -206,7 +206,6 @@ var unsupportedSettings = strings.Fields(`
 dbms.security.key.name
 dbms.security.keystore.password
 dbms.security.keystore.path
-server.bolt.additional_listen_addresses
 server.bolt.unix_socket_auth
 server.bolt.unix_socket_enabled
 `)
