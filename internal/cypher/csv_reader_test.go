@@ -102,7 +102,7 @@ func TestEncodingsOfCSV(t *testing.T) {
 		"UTF-32LE": "\xff\xfe\x00\x00a\x00\x00\x00,\x00\x00\x00\x00\xf6\x01\x00",
 		"UTF-8":    "\xef\xbb\xbfa,😀",
 	} {
-		record, err := newCSVReader(strings.NewReader(content), "", ',').read()
+		record, err := newCSVReader(strings.NewReader(content), "", ',').Read()
 		if err != nil || !reflect.DeepEqual(record, []any{"a", "😀"}) {
 			t.Errorf("%s: got %#v, %v", name, record, err)
 		}
@@ -114,7 +114,7 @@ func TestEncodingsOfCSV(t *testing.T) {
 		"\xfe\xff\xd8\x3d":                 "\uFFFD",
 		"\x00\x00\xfe\xff\xff\xff\xff\xff": "\uFFFD",
 	} {
-		record, err := newCSVReader(strings.NewReader(content), "", ',').read()
+		record, err := newCSVReader(strings.NewReader(content), "", ',').Read()
 		if err != nil || !reflect.DeepEqual(record, []any{want}) {
 			t.Errorf("%q: got %q, %v", content, record, err)
 		}
@@ -124,7 +124,7 @@ func TestEncodingsOfCSV(t *testing.T) {
 func TestCSVReaderReturnsErrorsOfItsSource(t *testing.T) {
 	for _, content := range []string{"", "a", `"a`, `"a"`, `"a""`, `"\`, "a,"} {
 		reader := newCSVReader(&failingCSVReader{remaining: []byte(content)}, "", ',')
-		if _, err := reader.read(); err == nil || !strings.Contains(err.Error(), "CSV source read failed") {
+		if _, err := reader.Read(); err == nil || !strings.Contains(err.Error(), "CSV source read failed") {
 			t.Errorf("%q: got the error %v", content, err)
 		}
 	}

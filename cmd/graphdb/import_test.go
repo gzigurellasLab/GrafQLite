@@ -1,0 +1,84 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/gzigurellasLab/GrafQLite/internal/bulkimport"
+)
+
+func TestImportFull(t *testing.T) {
+	directory := t.TempDir()
+	for name, text := range map[string]string{
+		"people.csv": "id:ID;name\n1;'Ann;B'\n", "more.csv": "2;Bob\n", "knows.csv": ":START_ID;:END_ID\n1;2\n",
+	} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command := func(arguments ...string) (string, error) {
+		c := gqlCommand(arguments...)
+		c.Dir = directory
+		output, err := c.CombinedOutput()
+		return string(output), err
+	}
+	arguments := []string{"import", "full", "--nodes=Person:Friend=people.csv,more.csv", "a.gqlite", "--relationships", "KNOWS=knows.csv", "--delimiter=;", "--array-delimiter=|", "--quote='"}
+	output, err := command(arguments...)
+	if want := "import OK: a.gqlite (2 nodes, 1 relationships, 4 properties)\n"; err != nil || output != want {
+		t.Fatalf("got %q, %v, want %q", output, err, want)
+	}
+	output, err = command("query", "a.gqlite", "MATCH (a:Person)-[:KNOWS]->(b:Friend) RETURN a.name + b.name AS names")
+	if err != nil || !strings.Contains(output, "Ann;BBob") {
+		t.Errorf("the database has %q, %v", output, err)
+	}
+	for _, test := range []struct {
+		arguments []string
+		want      string
+	}{
+		{arguments, "already exists"},
+		{[]string{"import"}, "gql import needs full"},
+		{[]string{"import", "some"}, `gql import does not know "some"`},
+		{[]string{"import", "full", "--nodes=people.csv"}, "needs one file for the database"},
+		{[]string{"import", "full", "b.gqlite", "--nodes=nothing.csv"}, "nothing.csv"},
+		{[]string{"import", "full", "b.gqlite", "--unknown"}, "unknown"},
+	} {
+		if output, err := command(test.arguments...); err == nil || !strings.Contains(output, test.want) {
+			t.Errorf("%q: got %q, %v, want %q", test.arguments, output, err, test.want)
+		}
+	}
+}
+
+func TestImportOptions(t *testing.T) {
+	path, options, err := importOptions([]string{
+		"--nodes=a.csv", "--nodes=A:B=/x/b=c.csv, c.csv", "--nodes=/x/a=b.csv", "--relationships=R=r.csv",
+		"--delimiter=TAB", `--array-delimiter=\59`, "--vector-delimiter=U+007C", "--quote='", "--id-type=INTEGER",
+		"--trim-strings", "--ignore-empty-strings=true", "--ignore-extra-columns", "--legacy-style-quoting", "--multiline-fields=true",
+		"--auto-skip-subsequent-headers", "--overwrite-destination",
+		"--normalize-types=false", "--strict", "--threads=4", "--read-buffer-size=4m", "--max-off-heap-memory=90%", "--high-parallel-io=on", "--format=block",
+		"--input-type=csv", "--input-encoding=utf-8", "--verbose", "x.gqlite"})
+	want := bulkimport.Options{
+		Nodes: []bulkimport.Source{
+			{Files: []string{"a.csv"}}, {Names: []string{"A", "B"}, Files: []string{"/x/b=c.csv", "c.csv"}}, {Files: []string{"/x/a=b.csv"}}},
+		Relationships: []bulkimport.Source{{Names: []string{"R"}, Files: []string{"r.csv"}}},
+		Delimiter:     '\t', ArrayDelimiter: ';', VectorDelimiter: '|', Quote: '\'', IDType: "integer",
+		TrimStrings: true, IgnoreEmptyStrings: true, IgnoreExtraColumns: true, LegacyQuoting: true, MultilineFields: true,
+		SkipRepeatedHeaders: true, OverwriteDestination: true,
+	}
+	if err != nil || path != "x.gqlite" || !reflect.DeepEqual(options, want) {
+		t.Errorf("got %q, %+v, %v, want %+v", path, options, err, want)
+	}
+	if _, options, err := importOptions([]string{"x.gqlite", `--delimiter=\t`}); err != nil || options.Delimiter != '\t' || options.ArrayDelimiter != ';' || options.Quote != '"' {
+		t.Errorf("got %+v, %v", options, err)
+	}
+	for argument, want := range map[string]string{
+		"--delimiter=ab": `"ab" is not a character`, "--delimiter=": `"" is not a character`, "--quote=U+ZZZZ": "is not a character",
+		"--input-type=parquet": "only csv", "--input-encoding=latin1": "only UTF-8", "--nodes=A=": "has no files", "y.gqlite": "needs one file",
+	} {
+		if _, _, err := importOptions([]string{"x.gqlite", argument}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want %q", argument, err, want)
+		}
+	}
+}

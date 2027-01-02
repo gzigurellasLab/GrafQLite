@@ -22,7 +22,7 @@ type csvRows struct {
 	input   func() ([]row, error)
 	waiting []row // the first is that of the open file
 
-	reader    *csvReader // nil if no file is open
+	reader    *CSVReader // nil if no file is open
 	closeFile func()
 	source    string // as the query names it
 	file      *csvFile
@@ -82,7 +82,7 @@ func (s *csvRows) next(count int) ([]row, error) {
 }
 
 func (s *csvRows) read() ([]any, error) {
-	record, err := s.reader.read()
+	record, err := s.reader.Read()
 	if err == io.EOF {
 		return nil, err
 	}

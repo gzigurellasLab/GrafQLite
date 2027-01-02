@@ -2,8 +2,10 @@ package storage
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // ReplaceFile gives a file new content. After a crash or a loss of power the
@@ -77,4 +79,21 @@ func installFile(path string, data []byte) (err error) {
 		return err
 	}
 	return os.Rename(temporary, path)
+}
+
+// LockUnused locks a database file until release, or says who uses it.
+func LockUnused(path string) (release func(), err error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	if information, err := file.Stat(); err != nil || !information.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, errors.Join(err, fmt.Errorf("%s is not a file", path))
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf("another program uses the database %s", path)
+	}
+	return func() { _ = file.Close() }, nil
 }

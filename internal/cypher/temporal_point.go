@@ -99,6 +99,13 @@ func fnPoint(args []any) (any, error) {
 	return pointFromCoordinates(coordinates, srid)
 }
 
+// PointFromMap is the function point() for programs.
+func PointFromMap(fields map[string]any) (PointValue, error) {
+	value, err := fnPoint([]any{fields})
+	point, _ := value.(PointValue)
+	return point, err
+}
+
 // wrongPoint is the error for a point that cannot exist. The code and its
 // arguments are those of the cause.
 func wrongPoint(code string, causeArgs []any, format string, args ...any) error {

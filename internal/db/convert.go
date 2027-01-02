@@ -1,12 +1,14 @@
 package db
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
+	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
 
 // Convert copies a database into a new storage format selected by the
@@ -44,7 +46,42 @@ func Convert(source, destination string) error {
 	}
 	defer sourceDB.Close()
 
-	stage, err := newConversionStage(destinationPath)
+	return Create(destinationPath, false, func(target *DB) error {
+		if err := copyConversionSchema(sourceDB, target); err != nil {
+			return fmt.Errorf("copy database schema: %w", err)
+		}
+		if err := copyConversionGraph(sourceDB, target); err != nil {
+			return fmt.Errorf("copy graph data: %w", err)
+		}
+		if sourceDB.readOnly.Load() {
+			if err := target.SetReadOnly(true); err != nil {
+				return fmt.Errorf("preserve read-only mode: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
+// Create makes a database at a path. It is there only once fill has written all
+// of it and the checks have passed. It can replace a file that nobody uses.
+func Create(path string, replace bool, fill func(*DB) error) error {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(path); err == nil {
+		if !replace {
+			return fmt.Errorf("%s already exists", path)
+		}
+		release, err := storage.LockUnused(path)
+		if err != nil {
+			return err
+		}
+		defer release()
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	stage, err := newConversionStage(path)
 	if err != nil {
 		return err
 	}
@@ -53,43 +90,34 @@ func Convert(source, destination string) error {
 	// no longer part of the published destination and can be cleaned up here.
 	defer func() { _ = os.RemoveAll(stage.root) }()
 
-	targetDB, err := Open(stage.path)
+	target, err := Open(stage.path)
 	if err != nil {
-		return fmt.Errorf("open conversion destination: %w", err)
+		return fmt.Errorf("open the new database: %w", err)
 	}
-	targetClosed := false
-	defer func() {
-		if !targetClosed {
-			_ = targetDB.Close()
-		}
-	}()
+	err = fill(target)
+	if err == nil {
+		err = target.CheckIntegrity()
+	}
+	if err := errors.Join(err, target.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(stage.path, path); err != nil {
+		return err
+	}
+	return syncConversionDirectory(filepath.Dir(path))
+}
 
-	if err := copyConversionSchema(sourceDB, targetDB); err != nil {
-		return fmt.Errorf("copy database schema: %w", err)
+// Load makes g the graph of an empty database in a single file. Nobody may
+// change g later.
+func (d *DB) Load(g *graph.Graph) error {
+	file, ok := d.ds.(*storage.SingleFileStore)
+	if !ok {
+		return errors.New("only a .gqlite file can load a graph")
 	}
-	if err := copyConversionGraph(sourceDB, targetDB); err != nil {
-		return fmt.Errorf("copy graph data: %w", err)
-	}
-	if sourceDB.readOnly.Load() {
-		if err := targetDB.SetReadOnly(true); err != nil {
-			return fmt.Errorf("preserve read-only mode: %w", err)
-		}
-	}
-	if err := targetDB.CheckIntegrity(); err != nil {
-		return fmt.Errorf("validate converted database: %w", err)
-	}
-	if err := targetDB.Close(); err != nil {
-		return fmt.Errorf("close converted database: %w", err)
-	}
-	targetClosed = true
-
-	if err := os.Rename(stage.path, destinationPath); err != nil {
-		return fmt.Errorf("publish converted database: %w", err)
-	}
-	if err := syncConversionDirectory(filepath.Dir(destinationPath)); err != nil {
-		return fmt.Errorf("sync converted database: %w", err)
-	}
-	return nil
+	d.commitMu.Lock()
+	defer d.commitMu.Unlock()
+	g.SetIndexCatalog(d.catalog)
+	return file.Load(g)
 }
 
 type conversionStage struct {
