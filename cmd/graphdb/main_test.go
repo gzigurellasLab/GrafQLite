@@ -424,7 +424,7 @@ func TestCommandsAreDocumented(t *testing.T) {
 		"--ignore-extra-columns", "--input-encoding", "--input-type", "--target-format", "--target-location", "--legacy-style-quoting", "--multiline-fields", "--auto-skip-subsequent-headers", "--overwrite-destination",
 		"--skip-duplicate-nodes", "--skip-bad-relationships", "--bad-tolerance", "--report-file", "--skip-bad-entries-logging", "--path-pattern-style", "--schema", "--dry-run", "--additional-config", "--update-all-matching-relationships", "--force", "--stage", "--require-password-change",
 		"--copy-schema", "--to-path-schema", "--compact-node-store", "--copy-only-nodes-with-labels", "--ignore-nodes-with-labels", "--copy-only-relationships-with-types", "--ignore-relationships-with-types",
-		"--skip-labels", "--skip-properties", "--copy-only-node-properties", "--skip-node-properties", "--copy-only-relationship-properties", "--skip-relationship-properties", "--from-path-data", "--to-path-data") {
+		"--skip-labels", "--source-format", "--source-location", "--skip-properties", "--copy-only-node-properties", "--skip-node-properties", "--copy-only-relationship-properties", "--skip-relationship-properties", "--from-path-data", "--to-path-data") {
 		names = append(names, flag)
 		if !regexp.MustCompile(`[ \[]` + flag + `[ \]]`).MatchString(usageText) {
 			t.Errorf("the usage has no %s", flag)

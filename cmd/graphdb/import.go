@@ -1,19 +1,15 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/bulkimport"
-	"github.com/gzigurellasLab/GrafQLite/internal/db"
 )
 
 // cmdImport makes or changes a database with CSV files. Its options are those of
@@ -69,26 +65,12 @@ func cmdImport(args []string) {
 // importIntoBackup returns the function that makes a database and leaves only an
 // archive of it, whose name path gets.
 func importIntoBackup(path *string) func(string, bulkimport.Options) (bulkimport.Counts, error) {
-	return func(target string, options bulkimport.Options) (bulkimport.Counts, error) {
-		folder, err := openBackupFolder(options.BackupFolder)
-		if err != nil {
-			return bulkimport.Counts{}, err
-		}
-		workplace, err := folder.workplace(options.TemporaryStorage)
-		if err != nil {
-			return bulkimport.Counts{}, err
-		}
-		defer os.RemoveAll(workplace) //nolint:errcheck
-		file, part := filepath.Join(workplace, filepath.Base(target)), filepath.Join(workplace, "archive")
-		counts, err := bulkimport.Full(file, options)
-		if err != nil {
-			return counts, err
-		}
-		name := strings.TrimSuffix(filepath.Base(target), ".gqlite")
-		if err := db.WriteArchive(file, name, part, options.CompressBackup); err != nil {
-			return counts, err
-		}
-		*path, err = folder.add(context.Background(), part, name)
+	return func(target string, options bulkimport.Options) (counts bulkimport.Counts, err error) {
+		into := archiveTarget{options.BackupFolder, options.CompressBackup, options.TemporaryStorage}
+		*path, err = into.write(databaseName(target), func(file string) error {
+			counts, err = bulkimport.Full(file, options)
+			return err
+		})
 		return counts, err
 	}
 }
@@ -182,18 +164,10 @@ func importOptions(mode string, args []string) (path string, options bulkimport.
 	if len(paths) != 1 {
 		return "", options, fmt.Errorf("gql import %s needs one file for the database, not %d", mode, len(paths))
 	}
-	intoBackup := false
 	if format := flags.Lookup("target-format"); format != nil {
-		intoBackup = strings.EqualFold(format.Value.String(), "backup")
-		if !intoBackup && !strings.EqualFold(format.Value.String(), "database") {
-			return "", options, errors.New("--target-format: the format is database or backup")
+		if _, err := isBackup("target", format.Value.String(), options.BackupFolder); err != nil {
+			return "", options, err
 		}
-	}
-	switch {
-	case intoBackup && options.BackupFolder == "":
-		return "", options, errors.New("--target-format=backup needs --target-location, the directory for the archive")
-	case !intoBackup && options.BackupFolder != "":
-		return "", options, errors.New("--target-location is only with --target-format=backup")
 	}
 	if settings.configFile != "" {
 		err = settings.readConfigFile()

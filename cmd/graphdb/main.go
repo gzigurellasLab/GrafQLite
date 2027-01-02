@@ -170,6 +170,8 @@ const usageText = `usage:
 	         [--copy-only-node-properties LABEL.KEY[,LABEL.KEY]... | --skip-node-properties LABEL.KEY[,LABEL.KEY]...]
 	         [--copy-only-relationship-properties TYPE.KEY[,TYPE.KEY]... | --skip-relationship-properties TYPE.KEY[,TYPE.KEY]...]
 	         [--from-path-data DIR] [--to-path-data DIR]
+	         [--source-format database|backup] [--source-location PATH] [--target-format database|backup]
+	         [--target-location DIR] [--compress] [--temp-path DIR]
 	                         copy a part of a database, or make its file smaller
 	gql import full <file.gqlite> [--nodes [LABEL[:LABEL]...=]FILE[,FILE]...]...
 	                [--relationships [TYPE=]FILE[,FILE]...]...
