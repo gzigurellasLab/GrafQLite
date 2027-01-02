@@ -50,26 +50,10 @@ func formOf(header string) (sent form, ok bool) {
 
 // wantedForm returns the form that an Accept header prefers.
 func wantedForm(headers []string) (wanted form, ok bool) {
-	type choice struct {
-		name   string
-		weight float64
-	}
-	var choices []choice
-	for _, part := range strings.Split(strings.Join(headers, ","), ",") {
-		name, parameters, err := mime.ParseMediaType(part)
-		if err != nil {
-			continue
-		}
-		weight := 1.0
-		if text, given := parameters["q"]; given {
-			weight, _ = strconv.ParseFloat(text, 64)
-		}
-		choices = append(choices, choice{name, weight})
-	}
+	choices := choicesOf(headers)
 	if strings.TrimSpace(strings.Join(headers, "")) == "" {
 		return forms[0], true
 	}
-	slices.SortStableFunc(choices, func(a, b choice) int { return cmp.Compare(b.weight, a.weight) })
 	for _, choice := range choices {
 		if choice.name == "*/*" || choice.name == "application/*" {
 			return forms[0], true
@@ -81,4 +65,29 @@ func wantedForm(headers []string) (wanted form, ok bool) {
 		}
 	}
 	return form{}, false
+}
+
+// choice is a type of content in an Accept header.
+type choice struct {
+	name       string
+	parameters map[string]string
+	weight     float64
+}
+
+// choicesOf returns the types in Accept headers, the preferred ones first.
+func choicesOf(headers []string) []choice {
+	var choices []choice
+	for _, part := range strings.Split(strings.Join(headers, ","), ",") {
+		name, parameters, err := mime.ParseMediaType(part)
+		if err != nil {
+			continue
+		}
+		weight := 1.0
+		if text, given := parameters["q"]; given {
+			weight, _ = strconv.ParseFloat(text, 64)
+		}
+		choices = append(choices, choice{name, parameters, weight})
+	}
+	slices.SortStableFunc(choices, func(a, b choice) int { return cmp.Compare(b.weight, a.weight) })
+	return choices
 }

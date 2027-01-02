@@ -41,7 +41,7 @@ storage](serving.md#files-in-cloud-storage).
 | | |
 | --- | --- |
 | Plugins in Java | No APOC, Graph Data Science, or own procedures in Java. A Go program that embeds GrafQLite can [register functions and procedures](sdk.md) |
-| HTTP API before the Query API | The server has the [Query API](serving.md#query-api) (`/db/neo4j/query/v2`), but not its predecessor (`/db/neo4j/tx`) |
+| HTTP API before the Query API | The server has the [Query API](serving.md#query-api) (`/db/neo4j/query/v2`), but of its predecessor only `/db/neo4j/tx/commit` |
 | Neo4j Browser | `gql serve --web` starts a [web editor](serving.md#web-editor) of its own, with an [HTTP API](http-api.md) of its own |
 | `LOAD CSV ... WITH SECRET` | New in Neo4j 2026.12. Its manuals do not describe yet how to manage the secrets |
 | Sharded databases | Not part of the Enterprise edition, but of a product of its own, Infinigraph |

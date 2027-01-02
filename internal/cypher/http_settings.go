@@ -21,6 +21,7 @@ const (
 
 	// Values of HTTPModulesSetting and HTTPTransportsSetting.
 	QueryAPIModule = "QUERY_API_ENDPOINTS"
+	OlderAPIModule = "TRANSACTIONAL_ENDPOINTS"
 	ClusterModule  = "ENTERPRISE_MANAGEMENT_ENDPOINTS"
 	HTTP1          = "HTTP1_1"
 	HTTP2          = "HTTP2"
@@ -30,8 +31,8 @@ var httpSettings = []setting{
 	{name: queryAPIIdleSetting, value: "1m", valid: aDuration("", 0), used: true,
 		description: "How long a transaction of the Query API can be without requests before it ends."},
 	{name: HTTPModulesSetting, value: "TRANSACTIONAL_ENDPOINTS,UNMANAGED_EXTENSIONS,BROWSER,ENTERPRISE_MANAGEMENT_ENDPOINTS,QUERY_API_ENDPOINTS", used: true,
-		valid:       setOf("TRANSACTIONAL_ENDPOINTS", "UNMANAGED_EXTENSIONS", "BROWSER", ClusterModule, QueryAPIModule),
-		description: "What the server answers over HTTP. QUERY_API_ENDPOINTS is the Query API, and ENTERPRISE_MANAGEMENT_ENDPOINTS the questions about a cluster. The others have no effect."},
+		valid:       setOf(OlderAPIModule, "UNMANAGED_EXTENSIONS", "BROWSER", ClusterModule, QueryAPIModule),
+		description: "What the server answers over HTTP. QUERY_API_ENDPOINTS is the Query API, TRANSACTIONAL_ENDPOINTS the HTTP API before it, and ENTERPRISE_MANAGEMENT_ENDPOINTS the questions about a cluster. The others have no effect."},
 	{name: HTTPTransportsSetting, value: "HTTP1_1,HTTP2", valid: setOf(HTTP1, HTTP2), used: true,
 		description: "The versions of HTTP that the server takes."},
 	{name: AllowOriginSetting, value: "*", valid: aText, used: true,

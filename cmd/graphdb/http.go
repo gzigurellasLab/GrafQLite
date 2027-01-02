@@ -25,7 +25,9 @@ func (o *serveOptions) serveHTTP(srv *boltserver.Server, bolt net.Addr, clustere
 	aboutCluster := clustered && cypher.SettingHas(cypher.HTTPModulesSetting, cypher.ClusterModule)
 	handler := http.Handler(queryapi.New(queryapi.Config{
 		Connect: srv.Connect, Idle: cypher.QueryAPIIdleTimeout(), BoltAddress: boltAddress(bolt), InCluster: aboutCluster,
-		AllowOrigin: origin, WithoutStatements: !cypher.SettingHas(cypher.HTTPModulesSetting, cypher.QueryAPIModule),
+		AllowOrigin:     origin,
+		WithoutQueryAPI: !cypher.SettingHas(cypher.HTTPModulesSetting, cypher.QueryAPIModule),
+		WithoutOlderAPI: !cypher.SettingHas(cypher.HTTPModulesSetting, cypher.OlderAPIModule),
 		Forwarding: queryapi.Forwarding{
 			Enabled: isTrue(cypher.ForwardedSetting), PrivateHosts: isTrue(cypher.ForwardedPrivateSetting),
 			Hosts: cypher.SettingList(cypher.ForwardedHostsSetting), Proxies: cypher.SettingList(cypher.ForwardedProxiesSetting),
