@@ -3,7 +3,7 @@ package db
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
+	"slices"
 	"time"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
@@ -231,7 +231,7 @@ func (d *DB) CDCQuery(from string, selectors []any) ([][]any, error) {
 			return nil, captureError(futureIdentifier, "52N30")
 		}
 	}
-	parsedSelectors, err := parseCDCSelectors(selectors)
+	wanted, err := parseChangeSelectors(selectors)
 	if err != nil {
 		return nil, err
 	}
@@ -264,269 +264,12 @@ func (d *DB) CDCQuery(from string, selectors []any) ([][]any, error) {
 			if start.includes(batch.LSN, sequence) {
 				continue
 			}
-			if len(parsedSelectors) > 0 && !cdcEventMatchesAny(event, parsedSelectors) {
+			if len(wanted) > 0 && !slices.ContainsFunc(wanted, func(s changeSelector) bool { return s.matches(event) }) {
 				continue
 			}
 			id := changeCursor{start.database, start.epoch, batch.LSN, sequence}.String()
-			rows = append(rows, []any{id, int64(batch.LSN), sequence, metadata, event})
+			rows = append(rows, []any{id, int64(batch.LSN), sequence, metadata, event.value})
 		}
 	}
 	return rows, nil
-}
-
-type cdcSelector map[string]any
-
-func parseCDCSelectors(values []any) ([]cdcSelector, error) {
-	selectors := make([]cdcSelector, 0, len(values))
-	for index, value := range values {
-		selector, ok := value.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("selector %d must be a MAP", index)
-		}
-		for key := range selector {
-			switch key {
-			case "select", "operation", "changesTo", "labels", "type", "elementId", "key", "start", "end":
-			default:
-				return nil, fmt.Errorf("unsupported CDC selector field %q", key)
-			}
-		}
-		if selectKind, ok := selector["select"]; ok {
-			value, ok := selectKind.(string)
-			if !ok || (value != "e" && value != "n" && value != "r") {
-				return nil, fmt.Errorf("selector %d has invalid select value", index)
-			}
-		}
-		if operation, ok := selector["operation"]; ok {
-			value, ok := operation.(string)
-			if !ok || (value != "c" && value != "u" && value != "d") {
-				return nil, fmt.Errorf("selector %d has invalid operation value", index)
-			}
-		}
-		if key, exists := selector["key"]; exists {
-			if _, ok := key.(map[string]any); !ok {
-				return nil, fmt.Errorf("selector %d key must be a MAP", index)
-			}
-		}
-		for _, endpointName := range []string{"start", "end"} {
-			if raw, exists := selector[endpointName]; exists {
-				if _, err := parseCDCNodeSelector(raw, index, endpointName); err != nil {
-					return nil, err
-				}
-			}
-		}
-		selectors = append(selectors, cdcSelector(selector))
-	}
-	return selectors, nil
-}
-
-func parseCDCNodeSelector(value any, index int, name string) (cdcSelector, error) {
-	selector, ok := value.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("selector %d %s must be a MAP", index, name)
-	}
-	for key := range selector {
-		switch key {
-		case "select", "elementId", "key", "labels":
-		default:
-			return nil, fmt.Errorf("selector %d %s has unsupported field %q", index, name, key)
-		}
-	}
-	if selected, exists := selector["select"]; exists {
-		if selected != "n" {
-			return nil, fmt.Errorf("selector %d %s select must be \"n\"", index, name)
-		}
-	}
-	if key, exists := selector["key"]; exists {
-		if _, ok := key.(map[string]any); !ok {
-			return nil, fmt.Errorf("selector %d %s key must be a MAP", index, name)
-		}
-	}
-	if labels, exists := selector["labels"]; exists {
-		if _, ok := cdcStringList(labels); !ok {
-			return nil, fmt.Errorf("selector %d %s labels must be a LIST<STRING>", index, name)
-		}
-	}
-	return cdcSelector(selector), nil
-}
-
-func cdcEventMatchesAny(event map[string]any, selectors []cdcSelector) bool {
-	for _, selector := range selectors {
-		if cdcEventMatches(event, selector) {
-			return true
-		}
-	}
-	return false
-}
-
-func cdcEventMatches(event map[string]any, selector cdcSelector) bool {
-	kind, _ := event["eventType"].(string)
-	if selected, ok := selector["select"].(string); ok && selected != "e" && selected != kind {
-		return false
-	}
-	if operation, ok := selector["operation"].(string); ok && event["operation"] != operation {
-		return false
-	}
-	if elementID, ok := selector["elementId"].(string); ok && event["elementId"] != elementID {
-		return false
-	}
-	if typ, ok := selector["type"].(string); ok && event["type"] != typ {
-		return false
-	}
-	if requested, ok := selector["key"].(map[string]any); ok && !cdcKeyMatches(event["keys"], requested) {
-		return false
-	}
-	for _, endpointName := range []string{"start", "end"} {
-		if raw, exists := selector[endpointName]; exists {
-			endpointSelector, err := parseCDCNodeSelector(raw, 0, endpointName)
-			if err != nil || !cdcEndpointMatches(event[endpointName], endpointSelector) {
-				return false
-			}
-		}
-	}
-	if requested, ok := selector["labels"]; ok {
-		labels, ok := cdcStringList(requested)
-		if !ok || !cdcLabelsMatch(event, labels) {
-			return false
-		}
-	}
-	if requested, ok := selector["changesTo"]; ok {
-		keys, ok := cdcStringList(requested)
-		if !ok || !cdcChangedPropertiesMatch(event, keys) {
-			return false
-		}
-	}
-	return true
-}
-
-func cdcKeyMatches(keys any, requested map[string]any) bool {
-	if nodeKeys, ok := keys.(map[string]any); ok {
-		for _, raw := range nodeKeys {
-			if cdcKeyMapMatches(raw, requested) {
-				return true
-			}
-		}
-		return false
-	}
-	return cdcKeyMapMatches(keys, requested)
-}
-
-func cdcKeyMapMatches(raw any, requested map[string]any) bool {
-	var candidates []any
-	switch value := raw.(type) {
-	case []any:
-		candidates = value
-	case map[string]any:
-		candidates = []any{value}
-	default:
-		return false
-	}
-	for _, candidate := range candidates {
-		properties, ok := candidate.(map[string]any)
-		if !ok {
-			continue
-		}
-		matched := true
-		for name, value := range requested {
-			if actual, exists := properties[name]; !exists || !reflect.DeepEqual(actual, value) {
-				matched = false
-				break
-			}
-		}
-		if matched {
-			return true
-		}
-	}
-	return false
-}
-
-func cdcEndpointMatches(endpoint any, selector cdcSelector) bool {
-	current, ok := endpoint.(map[string]any)
-	if !ok {
-		return false
-	}
-	if elementID, ok := selector["elementId"].(string); ok && current["elementId"] != elementID {
-		return false
-	}
-	if labels, exists := selector["labels"]; exists {
-		requested, ok := cdcStringList(labels)
-		if !ok || !cdcContainsAll(cdcAnyStrings(current["labels"]), requested) {
-			return false
-		}
-	}
-	if key, ok := selector["key"].(map[string]any); ok && !cdcKeyMatches(current["keys"], key) {
-		return false
-	}
-	return true
-}
-
-func cdcStringList(value any) ([]string, bool) {
-	switch values := value.(type) {
-	case []string:
-		return values, true
-	case []any:
-		result := make([]string, len(values))
-		for index, item := range values {
-			text, ok := item.(string)
-			if !ok {
-				return nil, false
-			}
-			result[index] = text
-		}
-		return result, true
-	default:
-		return nil, false
-	}
-}
-
-func cdcLabelsMatch(event map[string]any, requested []string) bool {
-	state, _ := event["state"].(map[string]any)
-	for _, side := range []string{"before", "after"} {
-		if raw, exists := state[side]; exists && raw != nil {
-			if current, ok := raw.(map[string]any); ok {
-				if cdcContainsAll(cdcAnyStrings(current["labels"]), requested) {
-					return true
-				}
-			}
-		}
-	}
-	return cdcContainsAll(cdcAnyStrings(event["labels"]), requested)
-}
-
-func cdcAnyStrings(value any) []string {
-	values, _ := cdcStringList(value)
-	return values
-}
-
-func cdcContainsAll(values, required []string) bool {
-	set := make(map[string]bool, len(values))
-	for _, value := range values {
-		set[value] = true
-	}
-	for _, value := range required {
-		if !set[value] {
-			return false
-		}
-	}
-	return true
-}
-
-func cdcChangedPropertiesMatch(event map[string]any, requested []string) bool {
-	state, _ := event["state"].(map[string]any)
-	changed := make(map[string]bool)
-	for _, side := range []string{"before", "after"} {
-		if raw, exists := state[side]; exists && raw != nil {
-			if current, ok := raw.(map[string]any); ok {
-				properties, _ := current["properties"].(map[string]any)
-				for key := range properties {
-					changed[key] = true
-				}
-			}
-		}
-	}
-	for _, key := range requested {
-		if !changed[key] {
-			return false
-		}
-	}
-	return true
 }

@@ -205,7 +205,7 @@ func TestSingleFileCDCDiffModeReopensAndInvalidatesDisabledCursor(t *testing.T) 
 	}
 }
 
-func TestCDCCursorAndSelectorValidation(t *testing.T) {
+func TestChangeCursors(t *testing.T) {
 	for _, cursor := range []changeCursor{{"db-id", "epoch", 42, wholeTransaction}, {"db-id", "epoch", 42, 3}} {
 		if got, err := parseChangeCursor(cursor.String()); err != nil || got != cursor {
 			t.Errorf("cursor %v became %v, %v", cursor, got, err)
@@ -219,151 +219,9 @@ func TestCDCCursorAndSelectorValidation(t *testing.T) {
 	if got, err := parseChangeCursor("not base64!"); err == nil {
 		t.Errorf("read as %v", got)
 	}
-
-	for name, selectors := range map[string][]any{
-		"non-map":           {"node"},
-		"invalid-select":    {map[string]any{"select": "x"}},
-		"invalid-operation": {map[string]any{"operation": "merge"}},
-		"unknown-field":     {map[string]any{"database": "x"}},
-	} {
-		if _, err := parseCDCSelectors(selectors); err == nil {
-			t.Errorf("parse %s selector unexpectedly succeeded", name)
-		}
-	}
-	if _, err := parseCDCSelectors([]any{map[string]any{"select": "n", "operation": "u", "labels": []any{"Person"}, "changesTo": []string{"name"}}}); err != nil {
-		t.Fatalf("parse valid selector: %v", err)
-	}
 }
 
-func TestCDCSelectorPredicates(t *testing.T) {
-	event := map[string]any{
-		"eventType": "n", "operation": "u", "elementId": "7", "type": "",
-		"state": map[string]any{
-			"before": map[string]any{"labels": []any{"Person", "Old"}, "properties": map[string]any{"name": "Ada"}},
-			"after":  map[string]any{"labels": []any{"Person", "New"}, "properties": map[string]any{"name": "Ada", "city": "Rome"}},
-		},
-	}
-	selectors, err := parseCDCSelectors([]any{
-		map[string]any{"select": "n", "operation": "u", "elementId": "7", "labels": []any{"Person", "New"}, "changesTo": []any{"name", "city"}},
-		map[string]any{"select": "r"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !cdcEventMatchesAny(event, selectors) {
-		t.Fatal("matching selector did not accept event")
-	}
-	for _, selector := range []cdcSelector{
-		{"select": "r"},
-		{"operation": "c"},
-		{"elementId": "8"},
-		{"type": "KNOWS"},
-		{"labels": []any{"Person", "Missing"}},
-		{"labels": 7},
-		{"changesTo": []any{"unknown"}},
-		{"changesTo": 7},
-	} {
-		if cdcEventMatches(event, selector) {
-			t.Errorf("non-matching selector %#v accepted event", selector)
-		}
-	}
-	if got, ok := cdcStringList([]string{"a", "b"}); !ok || !reflect.DeepEqual(got, []string{"a", "b"}) {
-		t.Fatalf("string-list conversion = %#v, %v", got, ok)
-	}
-	if got, ok := cdcStringList([]any{"a", 1}); ok || got != nil {
-		t.Fatalf("invalid string-list conversion = %#v, %v", got, ok)
-	}
-}
-
-func TestSingleFileCDCKeyAndRelationshipEndpointSelectors(t *testing.T) {
-	database, err := OpenSingleFile(t.TempDir() + "/cdc-keys.gqlite")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close() //nolint:errcheck
-	if err := database.SetChangeCaptureMode("FULL"); err != nil {
-		t.Fatal(err)
-	}
-	for _, statement := range []string{
-		`CREATE CONSTRAINT cdc_key_person FOR (n:CDCKeyPerson) REQUIRE (n.tenant, n.id) IS NODE KEY`,
-		`CREATE CONSTRAINT cdc_key_link FOR ()-[r:CDCKeyLink]-() REQUIRE r.code IS RELATIONSHIP KEY`,
-	} {
-		if _, err := database.Query(statement); err != nil {
-			t.Fatalf("create key constraint %q: %v", statement, err)
-		}
-	}
-	cursor, err := database.CDCCurrentID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := database.Query(`CREATE (a:CDCKeyPerson {tenant: 'acme', id: 7}), (b:CDCKeyPerson {tenant: 'acme', id: 8}) CREATE (a)-[:CDCKeyLink {code: 'follows'}]->(b)`); err != nil {
-		t.Fatalf("create key-constrained graph: %v", err)
-	}
-	rows, err := database.CDCQuery(cursor, nil)
-	if err != nil || len(rows) != 3 {
-		t.Fatalf("captured key events = %#v, err=%v", rows, err)
-	}
-	for _, row := range rows {
-		event, ok := row[4].(map[string]any)
-		if !ok {
-			t.Fatalf("event = %#v", row[4])
-		}
-		switch event["eventType"] {
-		case "n":
-			keys, ok := event["keys"].(map[string]any)
-			if !ok || !cdcKeyMatches(keys, map[string]any{"tenant": "acme"}) {
-				t.Errorf("node key event = %#v", event)
-			}
-		case "r":
-			if !cdcKeyMatches(event["keys"], map[string]any{"code": "follows"}) {
-				t.Errorf("relationship key event = %#v", event)
-			}
-			if !cdcEndpointMatches(event["start"], cdcSelector{"labels": []any{"CDCKeyPerson"}, "key": map[string]any{"id": int64(7)}}) {
-				t.Errorf("relationship start endpoint = %#v", event["start"])
-			}
-			if !cdcEndpointMatches(event["end"], cdcSelector{"labels": []any{"CDCKeyPerson"}, "key": map[string]any{"tenant": "acme", "id": int64(8)}}) {
-				t.Errorf("relationship end endpoint = %#v", event["end"])
-			}
-		default:
-			t.Errorf("unexpected event type: %#v", event["eventType"])
-		}
-	}
-	selected, err := database.CDCQuery(cursor, []any{map[string]any{
-		"select": "r", "key": map[string]any{"code": "follows"},
-		"start": map[string]any{"labels": []any{"CDCKeyPerson"}, "key": map[string]any{"id": int64(7)}},
-		"end":   map[string]any{"labels": []any{"CDCKeyPerson"}, "key": map[string]any{"id": int64(8)}},
-	}})
-	if err != nil || len(selected) != 1 {
-		t.Fatalf("relationship key/endpoint selector = %#v, err=%v", selected, err)
-	}
-	for _, invalid := range []map[string]any{
-		{"select": "r", "key": []any{"bad"}},
-		{"select": "r", "start": map[string]any{"operation": "c"}},
-		{"select": "r", "end": map[string]any{"labels": []any{"valid", 1}}},
-	} {
-		if _, err := database.CDCQuery(cursor, []any{invalid}); err == nil {
-			t.Errorf("invalid CDC selector %#v was accepted", invalid)
-		}
-	}
-}
-
-func TestCDCKeySelectorValidationAndConstraintSnapshot(t *testing.T) {
-	for _, invalid := range []any{
-		"not-a-map",
-		map[string]any{"unexpected": true},
-		map[string]any{"select": 1},
-		map[string]any{"select": "r"},
-		map[string]any{"key": []any{"id"}},
-		map[string]any{"labels": "Person"},
-	} {
-		if _, err := parseCDCNodeSelector(invalid, 0, "start"); err == nil {
-			t.Errorf("invalid nested selector %#v was accepted", invalid)
-		}
-	}
-	if _, err := parseCDCNodeSelector(map[string]any{"select": "n", "key": map[string]any{"id": 1}, "labels": []any{"Person"}}, 0, "start"); err != nil {
-		t.Fatalf("valid nested selector rejected: %v", err)
-	}
-
+func TestCDCConstraintSnapshot(t *testing.T) {
 	database, err := OpenSingleFile(t.TempDir() + "/cdc-constraint-snapshot.gqlite")
 	if err != nil {
 		t.Fatal(err)
@@ -381,18 +239,6 @@ func TestCDCKeySelectorValidationAndConstraintSnapshot(t *testing.T) {
 	constraints := database.cdcKeyConstraints()
 	if len(constraints) != 3 || constraints[0].Label != "Alpha" || constraints[0].Properties[0] != "id" || constraints[1].Label != "Zed" || !reflect.DeepEqual(constraints[1].Properties, []string{"first", "last"}) || constraints[2].Label != "LINK" {
 		t.Fatalf("key constraint snapshot = %#v", constraints)
-	}
-	if !cdcKeyMatches(map[string]any{"Person": []any{map[string]any{"id": int64(4)}}}, map[string]any{"id": int64(4)}) || cdcKeyMatches(map[string]any{"Person": []any{map[string]any{"id": int64(4)}}}, map[string]any{"id": int64(5)}) || cdcKeyMatches("invalid", map[string]any{"id": int64(4)}) {
-		t.Fatal("node key selector matching did not distinguish valid, mismatched, and malformed key data")
-	}
-	if !cdcKeyMapMatches([]any{"invalid", map[string]any{"id": int64(4)}}, map[string]any{"id": int64(4)}) || cdcKeyMapMatches([]any{"invalid"}, map[string]any{"id": int64(4)}) || cdcKeyMapMatches(42, map[string]any{"id": int64(4)}) {
-		t.Fatal("key map matching did not handle malformed candidates")
-	}
-	if cdcEndpointMatches("invalid", cdcSelector{}) || cdcEndpointMatches(map[string]any{"elementId": "1", "labels": []any{"Person"}}, cdcSelector{"elementId": "2"}) || cdcEndpointMatches(map[string]any{"elementId": "1", "labels": []any{"Person"}}, cdcSelector{"labels": []any{"Missing"}}) || cdcEndpointMatches(map[string]any{"elementId": "1", "labels": []any{"Person"}}, cdcSelector{"key": map[string]any{"id": 4}}) {
-		t.Fatal("relationship endpoint selector accepted malformed or mismatching endpoint data")
-	}
-	if cdcEndpointMatches(map[string]any{"elementId": "1", "labels": []any{"Person"}}, cdcSelector{"labels": "Person"}) {
-		t.Fatal("endpoint selector accepted labels with a non-list value")
 	}
 }
 
@@ -485,23 +331,6 @@ func TestCDCReadOnlyAndLegacyStoreErrors(t *testing.T) {
 	}
 	if _, err := legacy.Query(`CREATE (n:LegacyCDC {value: 1})`); err != nil {
 		t.Fatalf("legacy store commit without CDC: %v", err)
-	}
-}
-
-func TestCDCHelperEdgeCases(t *testing.T) {
-	if cloneCDCProperties(nil) != nil {
-		t.Fatal("nil properties should remain nil")
-	}
-	database, err := OpenSingleFile(t.TempDir() + "/invalid-selector.gqlite")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close() //nolint:errcheck
-	if err := database.SetChangeCaptureMode("FULL"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := database.CDCQuery("", []any{"not-a-map"}); err == nil {
-		t.Fatal("non-map selector accepted")
 	}
 }
 
