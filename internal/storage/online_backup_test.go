@@ -228,7 +228,7 @@ func TestAggregateChain(t *testing.T) {
 	b.take("second", "first")
 	b.schema("a")
 	third := b.take("third", "second")
-	files, err := BackupsIn(b.folder)
+	files, _, err := BackupsIn(b.folder)
 	if err != nil {
 		t.Fatal(err)
 	}

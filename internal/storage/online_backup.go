@@ -258,23 +258,25 @@ type BackupFile struct {
 }
 
 // BackupsIn returns the archives of running databases in a folder. It passes
-// over other files.
-func BackupsIn(folder string) ([]BackupFile, error) {
+// over other files. The problems are about archives that it cannot read.
+func BackupsIn(folder string) (files []BackupFile, problems []error, err error) {
 	entries, err := os.ReadDir(folder)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var files []BackupFile
 	for _, entry := range entries {
 		if extension := filepath.Ext(entry.Name()); entry.IsDir() || extension != ".backup" && extension != ".gqlb" {
 			continue
 		}
 		path := filepath.Join(folder, entry.Name())
-		if information, err := ReadBackupInformation(path); err == nil {
-			files = append(files, BackupFile{path, information})
+		information, err := ReadBackupInformation(path)
+		if err != nil {
+			problems = append(problems, fmt.Errorf("%s: %w", path, err))
+			continue
 		}
+		files = append(files, BackupFile{path, information})
 	}
-	return files, nil
+	return files, problems, nil
 }
 
 // Until is the end of the changes that a restored database has: those before a
@@ -355,7 +357,7 @@ func RestoreNativeArchiveUntil(source, destination string, until Until) error {
 	file := BackupFile{source, information}
 	chain := []BackupFile{file}
 	if !information.Full || !until.allows(information) {
-		files, err := BackupsIn(filepath.Dir(source))
+		files, _, err := BackupsIn(filepath.Dir(source))
 		if err != nil {
 			return err
 		}

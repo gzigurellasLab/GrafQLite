@@ -189,7 +189,7 @@ func (b *serverBackup) findParent(name string) (*storage.BackupFile, error) {
 	if b.kind == "FULL" {
 		return nil, nil
 	}
-	files, err := storage.BackupsIn(b.directory)
+	files, _, err := storage.BackupsIn(b.directory)
 	if err != nil {
 		return nil, err
 	}
