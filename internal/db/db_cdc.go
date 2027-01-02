@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -67,11 +68,19 @@ func (d *DB) commitTxWithChangeCapture(origin transactionOrigin, base uint64, be
 
 func encodeStoredCDCChange(database *DB, mode string, origin transactionOrigin, before, after *graph.Graph, delta []storage.Mutation) ([]byte, error) {
 	nodeIDs, relationshipIDs := storage.MutationEntityIDs(delta)
-	beforeProjection, err := cdcGraphProjection(before, nodeIDs, relationshipIDs)
+	ends := map[uint64]struct{}{} // of relationships, in both states so that they do not look new or deleted
+	for _, source := range []*graph.Graph{before, after} {
+		for _, id := range relationshipIDs {
+			if rel := source.Rel(id); rel != nil {
+				ends[rel.Start], ends[rel.End] = struct{}{}, struct{}{}
+			}
+		}
+	}
+	beforeProjection, err := cdcGraphProjection(before, nodeIDs, relationshipIDs, ends)
 	if err != nil {
 		return nil, fmt.Errorf("capture CDC before-state: %w", err)
 	}
-	afterProjection, err := cdcGraphProjection(after, nodeIDs, relationshipIDs)
+	afterProjection, err := cdcGraphProjection(after, nodeIDs, relationshipIDs, ends)
 	if err != nil {
 		return nil, fmt.Errorf("capture CDC after-state: %w", err)
 	}
@@ -88,19 +97,13 @@ func encodeStoredCDCChange(database *DB, mode string, origin transactionOrigin, 
 	return json.Marshal(change)
 }
 
-func cdcGraphProjection(source *graph.Graph, nodeIDs, relationshipIDs []uint64) (*graph.Graph, error) {
+// cdcGraphProjection copies the changed elements of a graph, and the nodes at
+// the ends of changed relationships.
+func cdcGraphProjection(source *graph.Graph, nodeIDs, relationshipIDs []uint64, ends map[uint64]struct{}) (*graph.Graph, error) {
 	projection := graph.New()
-	neededNodes := make(map[uint64]struct{}, len(nodeIDs)+2*len(relationshipIDs))
+	neededNodes := maps.Clone(ends)
 	for _, id := range nodeIDs {
-		if source.Node(id) != nil {
-			neededNodes[id] = struct{}{}
-		}
-	}
-	for _, id := range relationshipIDs {
-		if rel := source.Rel(id); rel != nil {
-			neededNodes[rel.Start] = struct{}{}
-			neededNodes[rel.End] = struct{}{}
-		}
+		neededNodes[id] = struct{}{}
 	}
 	for id := range neededNodes {
 		node := source.Node(id)
