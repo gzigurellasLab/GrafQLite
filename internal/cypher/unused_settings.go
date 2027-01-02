@@ -203,9 +203,6 @@ server.windows_service_name
 
 // unsupportedSettings are the other settings in the manual that do not work.
 var unsupportedSettings = strings.Fields(`
-db.memory.transaction.max
-db.memory.transaction.total.max
-dbms.memory.transaction.total.max
 dbms.security.key.name
 dbms.security.keystore.password
 dbms.security.keystore.path

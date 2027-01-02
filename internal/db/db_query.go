@@ -132,6 +132,9 @@ func (d *DB) queryParamsWithInitialVariables(src string, p cypher.Params, inputR
 	d.setServices(params)
 	transactionID := d.transactionID(params)
 	params[cypher.DatabaseTransactionIDParam] = transactionID
+	memory := cypher.NewTransactionMemory(&d.memory)
+	defer memory.Release()
+	params[cypher.TransactionMemoryParam] = memory
 	p = params
 	// This DB handle is already pinned to one concrete graph. Keeping its
 	// identity in the execution context lets nested USE clauses select this
@@ -222,6 +225,7 @@ func (d *DB) queryTransactionalSubqueriesFromRows(q *cypher.Query, params cypher
 	next.AllowLateDeletes()
 	merge := cypher.HasMerge(q)
 	started := time.Now()
+	memory, _ := params[cypher.TransactionMemoryParam].(*cypher.TransactionMemory)
 	commitCandidate := func(before, candidate *graph.Graph) error {
 		if !write {
 			return nil
@@ -233,6 +237,7 @@ func (d *DB) queryTransactionalSubqueriesFromRows(q *cypher.Query, params cypher
 			return err
 		}
 		started = time.Now() // of the next batch
+		memory.ForgetChanges()
 		_, baseline = d.ds.Snapshot()
 		graph.ReplaceInto(candidate, baseline)
 		return nil

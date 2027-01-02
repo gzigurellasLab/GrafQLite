@@ -35,54 +35,57 @@ type validValues struct {
 }
 
 const (
-	attributeSetting        = "dbms.security.abac.authorization_providers"
-	authEnabledSetting      = "dbms.security.auth_enabled"
-	batchStrategySetting    = "dbms.cypher.transactions.default_subquery_batch_strategy"
-	legacyQuotesSetting     = "db.import.csv.legacy_quote_escaping"
-	analyzerSetting         = "db.index.fulltext.default_analyzer"
-	lockTimeSetting         = "dbms.security.auth_lock_time"
-	timeZoneSetting         = "db.temporal.timezone"
-	fileURLSetting          = "dbms.security.allow_csv_import_from_file_urls"
-	firstDatabaseSetting    = "initial.dbms.default_database"
-	maxFailedSetting        = "dbms.security.auth_max_failed_attempts"
-	loggedLoginsSetting     = "dbms.security.log_successful_authentication"
-	passwordSetting         = "dbms.security.auth_minimum_password_length"
-	transactionsSetting     = "db.transaction.concurrent.maximum"
-	bookmarkTimeoutSetting  = "db.transaction.bookmark_ready_timeout"
-	timeoutSetting          = "db.transaction.timeout"
-	databasesSetting        = "dbms.max_databases"
-	exhaustiveSetting       = "dbms.cypher.forbid_exhaustive_shortestpath"
-	sameEndsSetting         = "dbms.cypher.forbid_shortestpath_common_nodes"
-	lenientCreateSetting    = "dbms.cypher.lenient_create_relationship"
-	hintErrorsSetting       = "dbms.cypher.hints_error"
-	dynamicSetting          = "server.dynamic.setting.allowlist"
-	readOnlySetting         = "server.databases.default_to_read_only"
-	readOnlyNamesSetting    = "server.databases.read_only"
-	writableNamesSetting    = "server.databases.writable"
-	lockTimeoutSetting      = "db.lock.acquisition.timeout"
-	logDirectorySetting     = "server.directories.logs"
-	queryLogSetting         = "db.logs.query.enabled"
-	queryLogThreshold       = "db.logs.query.threshold"
-	queryLogParameters      = "db.logs.query.parameter_logging_enabled"
-	queryLogLength          = "db.logs.query.max_parameter_length"
-	hideLiteralsSetting     = "db.logs.query.obfuscate_literals"
-	transactionLogSetting   = "db.logs.query.transaction.enabled"
-	transactionLogThreshold = "db.logs.query.transaction.threshold"
-	queryLogHidesErrors     = "db.logs.query.obfuscate_errors"
-	otherRegionsSetting     = "dbms.integrations.cloud_storage.s3.cross_region_access_enabled"
-	debuggerSetting         = "server.cypher.debugger.enabled"
-	azureSuffixSetting      = "dbms.integrations.cloud_storage.azb.blob_endpoint_suffix"
-	azureAuthoritySetting   = "dbms.integrations.cloud_storage.azb.authority_endpoint"
-	defaultRouterSetting    = "dbms.routing.default_router"
-	clientRoutingSetting    = "dbms.routing.client_side.enforce_for_domains"
-	shuffleSetting          = "dbms.routing.load_balancing.shuffle_enabled"
-	readsOnPrimariesSetting = "dbms.routing.reads_on_primaries_enabled"
-	readsOnWritersSetting   = "dbms.routing.reads_on_writers_enabled"
-	routingTimeSetting      = "dbms.routing_ttl"
-	retryTimeoutSetting     = "dbms.cypher.transactions.default_subquery_retry_timeout"
-	durationText            = "A duration (Valid units are: `ns`, `μs`, `ms`, `s`, `m`, `h` and `d`; default unit is `s`)"
-	byteSizeText            = "A byte size (valid multipliers are `B`, `KiB`, `KB`, `K`, `MiB`, `MB`, `M`, `GiB`, `GB`, `G`, `TiB`, `TB`, `PiB`, `PB`, `EiB`, `EB`)"
-	checkpointsOfItsOwn     = " GrafQLite writes checkpoints on its own and does not use the value."
+	attributeSetting         = "dbms.security.abac.authorization_providers"
+	authEnabledSetting       = "dbms.security.auth_enabled"
+	batchStrategySetting     = "dbms.cypher.transactions.default_subquery_batch_strategy"
+	legacyQuotesSetting      = "db.import.csv.legacy_quote_escaping"
+	analyzerSetting          = "db.index.fulltext.default_analyzer"
+	lockTimeSetting          = "dbms.security.auth_lock_time"
+	timeZoneSetting          = "db.temporal.timezone"
+	fileURLSetting           = "dbms.security.allow_csv_import_from_file_urls"
+	firstDatabaseSetting     = "initial.dbms.default_database"
+	maxFailedSetting         = "dbms.security.auth_max_failed_attempts"
+	loggedLoginsSetting      = "dbms.security.log_successful_authentication"
+	passwordSetting          = "dbms.security.auth_minimum_password_length"
+	transactionsSetting      = "db.transaction.concurrent.maximum"
+	bookmarkTimeoutSetting   = "db.transaction.bookmark_ready_timeout"
+	timeoutSetting           = "db.transaction.timeout"
+	databasesSetting         = "dbms.max_databases"
+	exhaustiveSetting        = "dbms.cypher.forbid_exhaustive_shortestpath"
+	sameEndsSetting          = "dbms.cypher.forbid_shortestpath_common_nodes"
+	lenientCreateSetting     = "dbms.cypher.lenient_create_relationship"
+	hintErrorsSetting        = "dbms.cypher.hints_error"
+	transactionMemorySetting = "db.memory.transaction.max"
+	databaseMemorySetting    = "db.memory.transaction.total.max"
+	allMemorySetting         = "dbms.memory.transaction.total.max"
+	dynamicSetting           = "server.dynamic.setting.allowlist"
+	readOnlySetting          = "server.databases.default_to_read_only"
+	readOnlyNamesSetting     = "server.databases.read_only"
+	writableNamesSetting     = "server.databases.writable"
+	lockTimeoutSetting       = "db.lock.acquisition.timeout"
+	logDirectorySetting      = "server.directories.logs"
+	queryLogSetting          = "db.logs.query.enabled"
+	queryLogThreshold        = "db.logs.query.threshold"
+	queryLogParameters       = "db.logs.query.parameter_logging_enabled"
+	queryLogLength           = "db.logs.query.max_parameter_length"
+	hideLiteralsSetting      = "db.logs.query.obfuscate_literals"
+	transactionLogSetting    = "db.logs.query.transaction.enabled"
+	transactionLogThreshold  = "db.logs.query.transaction.threshold"
+	queryLogHidesErrors      = "db.logs.query.obfuscate_errors"
+	otherRegionsSetting      = "dbms.integrations.cloud_storage.s3.cross_region_access_enabled"
+	debuggerSetting          = "server.cypher.debugger.enabled"
+	azureSuffixSetting       = "dbms.integrations.cloud_storage.azb.blob_endpoint_suffix"
+	azureAuthoritySetting    = "dbms.integrations.cloud_storage.azb.authority_endpoint"
+	defaultRouterSetting     = "dbms.routing.default_router"
+	clientRoutingSetting     = "dbms.routing.client_side.enforce_for_domains"
+	shuffleSetting           = "dbms.routing.load_balancing.shuffle_enabled"
+	readsOnPrimariesSetting  = "dbms.routing.reads_on_primaries_enabled"
+	readsOnWritersSetting    = "dbms.routing.reads_on_writers_enabled"
+	routingTimeSetting       = "dbms.routing_ttl"
+	retryTimeoutSetting      = "dbms.cypher.transactions.default_subquery_retry_timeout"
+	durationText             = "A duration (Valid units are: `ns`, `μs`, `ms`, `s`, `m`, `h` and `d`; default unit is `s`)"
+	byteSizeText             = "A byte size (valid multipliers are `B`, `KiB`, `KB`, `K`, `MiB`, `MB`, `M`, `GiB`, `GB`, `G`, `TiB`, `TB`, `PiB`, `PB`, `EiB`, `EB`)"
+	checkpointsOfItsOwn      = " GrafQLite writes checkpoints on its own and does not use the value."
 )
 
 var (
@@ -151,6 +154,15 @@ func aDuration(minimum string, least time.Duration) validValues {
 	}}
 }
 
+// aLimit is a byte size, or zero for no limit.
+func aLimit(minimum string, least float64) validValues {
+	size := aByteSize(minimum, least)
+	return validValues{strings.TrimSuffix(size.text, ".") + " or is `0B`.", func(value string) bool {
+		bytes, valid := parseConfigByteSize(value)
+		return valid && (bytes == 0 || bytes >= least)
+	}}
+}
+
 func aByteSize(minimum string, least float64) validValues {
 	return validValues{withMinimum(byteSizeText, minimum), func(value string) bool {
 		bytes, valid := parseConfigByteSize(value)
@@ -209,6 +221,12 @@ var generalSettings = []setting{
 		description: "How long a server of a cluster waits for the changes that a client has seen on another one."},
 	{name: timeoutSetting, value: "0s", valid: aDuration("", 0), dynamic: true, used: true,
 		description: "How long a transaction may take if the client gives no limit. 0 stands for no limit."},
+	{name: transactionMemorySetting, value: "0B", valid: aLimit("1.00MiB", 1<<20), dynamic: true, used: true,
+		description: "About how much memory a transaction can take for the rows of its queries and for its changes. 0 stands for no limit."},
+	{name: databaseMemorySetting, value: "0B", valid: aLimit("10.00MiB", 10<<20), dynamic: true, used: true,
+		description: "About how much memory all transactions of a database can take. 0 stands for no limit."},
+	{name: allMemorySetting, value: "0B", valid: aLimit("10.00MiB", 10<<20), dynamic: true, used: true,
+		description: "About how much memory all transactions can take. 0 stands for no limit."},
 	{name: exhaustiveSetting, value: "false", valid: aBoolean, used: true,
 		description: "Whether shortestPath() fails instead of trying all paths if the shortest one does not meet the conditions of the WHERE."},
 	{name: sameEndsSetting, value: "true", valid: aBoolean, used: true,

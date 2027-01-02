@@ -3779,6 +3779,9 @@ func expandNode(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, ne NodeElem) 
 				deferred = append(deferred, ne.Where)
 			}
 			out = append(out, matchFrame{r: nr, path: path, deferredInlineWhere: deferred})
+			if err := ctx.memory.keepRow(nr); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return out, nil
@@ -4485,6 +4488,9 @@ func expandRel(g *graph.Graph, ctx *EvalCtx, frames []matchFrame, re RelElem, ne
 			inputOutputRows++
 			if ctx.matchOutputLimit <= 0 || len(out) < ctx.matchOutputLimit {
 				out = append(out, matchFrame{r: nr, path: path, deferredInlineWhere: deferred})
+				if err := ctx.memory.keepRow(nr); err != nil {
+					return nil, 0, 0, err
+				}
 			}
 			if ctx.matchOutputLimit > 0 && len(out) >= ctx.matchOutputLimit {
 				if ctx.probeOrderedOutputLimitGroup && ctx.orderedLimitGroupTracker != nil {
@@ -4830,6 +4836,9 @@ func expandVarLength(g *graph.Graph, ctx *EvalCtx, fr matchFrame, start *graph.N
 					deferred = append(deferred, next.Where)
 				}
 				out = append(out, matchFrame{r: nr, path: pval, deferredInlineWhere: deferred})
+				if err := ctx.memory.keepRow(nr); err != nil {
+					return nil, err
+				}
 				if targetBound {
 					switch ctx.pathSelector {
 					case "ANY":

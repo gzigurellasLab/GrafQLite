@@ -159,6 +159,7 @@ func createRelationships(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, nodes
 		}
 		ctx.recordDBHits(1)
 		RecordQueryProgress(ctx.params, "relationshipsCreated", 1)
+		ctx.memory.change(1, props)
 		RecordQueryProgress(ctx.params, "propertiesSet", int64(len(props)))
 		rel := created
 		if re.Var != "" {
@@ -237,6 +238,7 @@ func createPattern(g *graph.Graph, ctx *EvalCtx, r row, pat Pattern, mergeCreate
 			}
 			ctx.recordDBHits(1)
 			RecordQueryProgress(ctx.params, "nodesCreated", 1)
+			ctx.memory.change(1, props)
 			RecordQueryProgress(ctx.params, "labelsAdded", int64(len(labels)))
 			RecordQueryProgress(ctx.params, "propertiesSet", int64(len(props)))
 			n = created

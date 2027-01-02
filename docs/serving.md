@@ -271,6 +271,9 @@ gql serve ./people.gqlite --setting db.transaction.timeout=30s \
 | `db.temporal.timezone` | `Z` | the time zone of `datetime()` and `time()` without one, such as `Europe/Rome` |
 | `dbms.security.allow_csv_import_from_file_urls` | `true` | whether `LOAD CSV` can read files of the server |
 | `db.lock.acquisition.timeout` | `0s` | how long a transaction waits for a lock |
+| `db.memory.transaction.max` | `0B` | about how much memory one transaction can take for the rows of its queries and for its changes. A query that needs more fails with `Neo.TransientError.General.MemoryPoolOutOfMemoryError`. 0 stands for no limit. GrafQLite estimates the memory, so that the limit is not exact |
+| `db.memory.transaction.total.max` | `0B` | the same for all transactions of a database together |
+| `dbms.memory.transaction.total.max` | `0B` | the same for all transactions together. Without it, a query fails only when the memory of the machine, the container or `GOMEMLIMIT` is almost full |
 | `dbms.cypher.forbid_exhaustive_shortestpath` | `false` | whether `shortestPath` fails instead of trying one path after the other, if the shortest path does not meet a condition on the whole path, such as `length(p) > 3` |
 | `dbms.cypher.forbid_shortestpath_common_nodes` | `true` | whether `shortestPath` fails if both ends are the same node. With `false` it finds no path |
 | `dbms.cypher.hints_error` | `false` | whether a query fails if it has a hint for an index that does not exist, instead of giving a notification |

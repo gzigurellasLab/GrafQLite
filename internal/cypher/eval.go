@@ -274,6 +274,7 @@ var ErrQueryTerminated = errors.New("cypher: query terminated")
 // pattern comprehension) and query parameters.
 type EvalCtx struct {
 	checks                             int // calls of checkCancelled
+	memory                             *TransactionMemory
 	evaluations                        int // calls of evalExpr
 	g                                  *graph.Graph
 	params                             Params
@@ -474,6 +475,7 @@ func NewEvalCtx(g *graph.Graph, p Params) *EvalCtx {
 	if transactionTime, ok := p[TransactionTimeParam].(time.Time); ok {
 		ctx.txNow = transactionTime.In(zone)
 	}
+	ctx.memory, _ = p[TransactionMemoryParam].(*TransactionMemory)
 	ctx.mostRows, _ = p[mostRowsParam].(*int)
 	ctx.entityAccessFilter, _ = p[EntityAccessFilterParam].(EntityAccessFilter)
 	ctx.entityPropertyAccessFilter, _ = p[EntityPropertyAccessFilterParam].(EntityPropertyAccessFilter)
@@ -668,6 +670,9 @@ func boolInt64(value bool) int64 {
 func (c *EvalCtx) checkCancelled() error {
 	if token, ok := c.params["__gql.cancel"].(Cancellation); ok && token.IsCancelled() {
 		return ErrQueryTerminated
+	}
+	if err := c.memory.err(); err != nil {
+		return err
 	}
 	if c.checks++; c.checks%16 != 0 {
 		return nil

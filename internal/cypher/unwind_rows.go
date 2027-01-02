@@ -21,6 +21,7 @@ func execUnwind(ctx *EvalCtx, rows []row, c UnwindClause) ([]row, error) {
 		if err != nil {
 			return nil, err
 		}
+		ctx.memory.keepRows(next)
 		if all = append(all, next...); len(next) < largestBatch {
 			return all, nil
 		}
