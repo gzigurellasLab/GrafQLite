@@ -53,7 +53,7 @@ func relationshipCount(ctx *EvalCtx, clauses []Clause, r row) (count int64, know
 		return 0, true
 	}
 	node, ok := r[start].(*graph.Node)
-	if !ok || ctx.g.Node(node.ID) == nil {
+	if !ok || !ctx.g.Owns(node) || ctx.g.Node(node.ID) == nil {
 		return 0, false
 	}
 	return int64(ctx.g.Degree(node.ID, direction, relationship.Types)), true

@@ -728,7 +728,7 @@ func beginRemoteAliasTransactionWithBearer(alias remoteAlias, metadata map[strin
 		cancel()
 		return nil, err
 	}
-	return &remoteAliasTransaction{ctx: ctx, cancel: cancel, release: release, session: session, tx: tx, defaultLanguage: alias.DefaultLanguage}, nil
+	return &remoteAliasTransaction{ctx: ctx, cancel: cancel, release: release, session: session, tx: tx, defaultLanguage: alias.DefaultLanguage, server: alias.URI}, nil
 }
 
 func (alias remoteAlias) query(query string, params cypher.Params) (*cypher.Result, error) {
@@ -752,7 +752,7 @@ func (alias remoteAlias) query(query string, params cypher.Params) (*cypher.Resu
 	if err != nil {
 		return nil, endOfQuery(ctx, err)
 	}
-	rows, err := collectRemoteResult(ctx, result)
+	rows, err := collectRemoteResult(ctx, alias.URI, result)
 	return rows, endOfQuery(ctx, err)
 }
 
@@ -909,6 +909,7 @@ type remoteAliasTransaction struct {
 	activeCancel    context.CancelFunc
 	closed          bool
 	defaultLanguage string
+	server          string
 }
 
 func (tx *remoteAliasTransaction) Query(query string, params cypher.Params) (*cypher.Result, error) {
@@ -930,7 +931,7 @@ func (tx *remoteAliasTransaction) Query(query string, params cypher.Params) (*cy
 	if err != nil {
 		return nil, endOfQuery(ctx, err)
 	}
-	rows, err := collectRemoteResult(ctx, result)
+	rows, err := collectRemoteResult(ctx, tx.server, result)
 	return rows, endOfQuery(ctx, err)
 }
 
@@ -978,7 +979,7 @@ func remoteParams(params cypher.Params) map[string]any {
 	return values
 }
 
-func collectRemoteResult(ctx context.Context, result neo4j.ResultWithContext) (*cypher.Result, error) {
+func collectRemoteResult(ctx context.Context, server string, result neo4j.ResultWithContext) (*cypher.Result, error) {
 	keys, err := result.Keys()
 	if err != nil {
 		return nil, err
@@ -988,7 +989,7 @@ func collectRemoteResult(ctx context.Context, result neo4j.ResultWithContext) (*
 		record := result.Record()
 		values := make([]any, len(record.Values))
 		for i, value := range record.Values {
-			values[i] = normalizeRemoteValue(value, rows.Foreign)
+			values[i] = normalizeRemoteValue(value, remoteElements{rows.Foreign, server})
 		}
 		rows.Rows = append(rows.Rows, values)
 		rows.RawRows = append(rows.RawRows, append([]any(nil), values...))
@@ -1110,14 +1111,27 @@ func normalizeRemoteParam(value any) any {
 	}
 }
 
-func normalizeRemoteValue(value any, elements *cypher.ForeignElements) any {
+// remoteElements receives the elements of a result.
+type remoteElements struct {
+	*cypher.ForeignElements
+	server string
+}
+
+// source returns the number for the elements of a database. Their ids begin
+// with the database and end with a number.
+func (r remoteElements) source(elementID string) uint32 {
+	database := elementID[:strings.LastIndex(elementID, ":")+1]
+	return graph.SourceNamed(r.server + " " + database)
+}
+
+func normalizeRemoteValue(value any, elements remoteElements) any {
 	switch value := value.(type) {
 	case neo4j.Node:
-		node := &graph.Node{ID: uint64(value.Id), Labels: append([]string(nil), value.Labels...), Props: normalizeRemoteMap(value.Props, elements)}
+		node := &graph.Node{ID: uint64(value.Id), Labels: append([]string(nil), value.Labels...), Props: normalizeRemoteMap(value.Props, elements), Source: elements.source(value.ElementId)}
 		elements.Add(node, cypher.ElementIDs{Element: value.ElementId})
 		return node
 	case neo4j.Relationship:
-		relationship := &graph.Relationship{ID: uint64(value.Id), Start: uint64(value.StartId), End: uint64(value.EndId), Type: value.Type, Props: normalizeRemoteMap(value.Props, elements)}
+		relationship := &graph.Relationship{ID: uint64(value.Id), Start: uint64(value.StartId), End: uint64(value.EndId), Type: value.Type, Props: normalizeRemoteMap(value.Props, elements), Source: elements.source(value.ElementId)}
 		elements.Add(relationship, cypher.ElementIDs{Element: value.ElementId, Start: value.StartElementId, End: value.EndElementId})
 		return relationship
 	case neo4j.Path:
@@ -1160,7 +1174,7 @@ func normalizeRemoteValue(value any, elements *cypher.ForeignElements) any {
 	}
 }
 
-func normalizeRemoteMap(values map[string]any, elements *cypher.ForeignElements) map[string]any {
+func normalizeRemoteMap(values map[string]any, elements remoteElements) map[string]any {
 	if values == nil {
 		return nil
 	}

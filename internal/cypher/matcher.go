@@ -34,6 +34,7 @@ func matchPattern(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern) ([]matc
 }
 
 func findPattern(g *graph.Graph, ctx *EvalCtx, rows []row, pat Pattern) ([]matchFrame, error) {
+	rows = withoutForeignElements(g, ctx, rows, pat)
 	if ctx != nil && ctx.inlinePatternScopeVars == nil {
 		ctx.inlinePatternScopeVars = patternVariablesInScope(pat)
 		defer func() { ctx.inlinePatternScopeVars = nil }()

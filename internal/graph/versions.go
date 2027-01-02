@@ -215,6 +215,7 @@ func (s *InMemoryStorage) Clone() StorageEngine {
 		mark:           s.mark,
 		ann:            s.ann,
 		origin:         s.origin,
+		source:         s.source,
 		stats:          s.stats,
 		nodeIndex:      s.nodeIndex.share(),
 		relIndex:       s.relIndex.share(),

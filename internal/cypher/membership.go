@@ -134,16 +134,17 @@ func simpleKey(value any) (key any, ok bool) {
 	case string, bool:
 		return value, true
 	case *graph.Node:
-		return elementKey{'n', value.ID}, true
+		return elementKey{'n', value.Source, value.ID}, true
 	case *graph.Relationship:
-		return elementKey{'r', value.ID}, true
+		return elementKey{'r', value.Source, value.ID}, true
 	}
 	return nil, false
 }
 
 type elementKey struct {
-	kind rune
-	id   uint64
+	kind   rune
+	source uint32
+	id     uint64
 }
 
 // contains is listContains.

@@ -139,7 +139,7 @@ func sanitizeLegacyUserFunctionValue(ctx *EvalCtx, value any, boosted bool) (any
 		if typed == nil {
 			return (*graph.Node)(nil), nil
 		}
-		copy := &graph.Node{ID: typed.ID, Labels: append([]string(nil), typed.Labels...), Deleted: typed.Deleted, Props: graph.Properties{}}
+		copy := &graph.Node{ID: typed.ID, Source: typed.Source, Labels: append([]string(nil), typed.Labels...), Deleted: typed.Deleted, Props: graph.Properties{}}
 		for key, property := range typed.Props {
 			if !boosted {
 				visible, err := propertyVisible(ctx, typed, key)

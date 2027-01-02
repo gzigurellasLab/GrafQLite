@@ -74,6 +74,9 @@ func setProp(ctx *EvalCtx, g *graph.Graph, target any, key string, val any) erro
 	if !validTokenName(key) && val != nil {
 		return &TokenNameError{key, PropertyToken}
 	}
+	if err := checkOwner(g, target); err != nil {
+		return err
+	}
 	if ignoresProperties(g, target) {
 		return nil // as in Neo4j
 	}
@@ -144,6 +147,9 @@ func setAllPropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 			continue // null values drop the property.
 		}
 		cleaned[k] = v
+	}
+	if err := checkOwner(g, tv); err != nil {
+		return err
 	}
 	if ignoresProperties(g, tv) {
 		return nil
@@ -269,6 +275,9 @@ func mergePropsItem(ctx *EvalCtx, g *graph.Graph, r row, it SetItem) error {
 		return err
 	}
 	if err := checkPropertyNames(m); err != nil {
+		return err
+	}
+	if err := checkOwner(g, tv); err != nil {
 		return err
 	}
 	if ignoresProperties(g, tv) {

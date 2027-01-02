@@ -3367,8 +3367,12 @@ func TestRefreshTransactionalScopeUsesCurrentEntitiesRecursively(t *testing.T) {
 	if oldNode.Props["version"] != int64(1) || oldRel.Props["version"] != int64(1) {
 		t.Fatalf("refresh mutated the stale outer snapshot: node=%#v rel=%#v", oldNode.Props, oldRel.Props)
 	}
-	missing := refreshTransactionalValue(oldNode, graph.New())
-	if want := (&graph.Node{ID: oldNode.ID}); !reflect.DeepEqual(missing, want) {
+	deleted := graph.Clone(current)
+	if err := deleted.DeleteNode(oldNode.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	missing := refreshTransactionalValue(oldNode, deleted)
+	if want := (&graph.Node{ID: oldNode.ID, Source: oldNode.Source}); !reflect.DeepEqual(missing, want) {
 		t.Fatalf("a deleted node is %#v, want %#v", missing, want)
 	}
 }

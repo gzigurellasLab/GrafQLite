@@ -64,6 +64,9 @@ func ignoresProperties(g *graph.Graph, entity any) bool {
 // checkNodeExists returns the error for a node that cannot get labels or
 // relationships, because a transaction of the query has deleted it.
 func checkNodeExists(g *graph.Graph, node *graph.Node) error {
+	if err := checkOwner(g, node); err != nil {
+		return err
+	}
 	if err := checkNotDeleted(node); err != nil {
 		return err
 	}

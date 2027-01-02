@@ -11,6 +11,9 @@ func execRemove(ctx *EvalCtx, g *graph.Graph, rows []row, c RemoveClause) error 
 			if err != nil {
 				return err
 			}
+			if err := checkOwner(g, tv); err != nil {
+				return err
+			}
 			if tv == nil || it.RemoveProp && ignoresProperties(g, tv) {
 				continue
 			}
@@ -96,7 +99,7 @@ func execDelete(ctx *EvalCtx, g *graph.Graph, rows []row, c DeleteClause) error 
 			if err != nil {
 				return err
 			}
-			if err := collectDeletables(v, nodeSet, relSet); err != nil {
+			if err := collectDeletables(g, v, nodeSet, relSet); err != nil {
 				return err
 			}
 		}
@@ -138,7 +141,10 @@ func execDelete(ctx *EvalCtx, g *graph.Graph, rows []row, c DeleteClause) error 
 
 // collectDeletables flattens a deletion target into the sets of nodes and
 // relationships to remove without mutating the graph.
-func collectDeletables(v any, nodeSet map[uint64]bool, relSet map[uint64]bool) error {
+func collectDeletables(g *graph.Graph, v any, nodeSet map[uint64]bool, relSet map[uint64]bool) error {
+	if err := checkOwner(g, v); err != nil {
+		return err
+	}
 	switch t := v.(type) {
 	case nil:
 	case *graph.Node:
@@ -147,12 +153,12 @@ func collectDeletables(v any, nodeSet map[uint64]bool, relSet map[uint64]bool) e
 		relSet[t.ID] = true
 	case []any:
 		for _, e := range t {
-			if err := collectDeletables(e, nodeSet, relSet); err != nil {
+			if err := collectDeletables(g, e, nodeSet, relSet); err != nil {
 				return err
 			}
 		}
 	case PathValue:
-		return collectDeletables([]any(t), nodeSet, relSet)
+		return collectDeletables(g, []any(t), nodeSet, relSet)
 	default:
 		return wrongValueType(v, "NODE, RELATIONSHIP or PATH", "Expected a Node, Relationship or Path, but got %s", ValueText(v))
 	}

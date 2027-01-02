@@ -169,6 +169,9 @@ func fnEndNode(c *EvalCtx, args []any) (any, error) {
 	if rel.VirtualEnd != nil {
 		return rel.VirtualEnd, nil
 	}
+	if !c.g.Owns(rel) {
+		return nil, nil
+	}
 	return c.g.Node(rel.End), nil
 }
 
@@ -185,6 +188,9 @@ func fnStartNode(c *EvalCtx, args []any) (any, error) {
 	}
 	if rel.VirtualStart != nil {
 		return rel.VirtualStart, nil
+	}
+	if !c.g.Owns(rel) {
+		return nil, nil
 	}
 	return c.g.Node(rel.Start), nil
 }

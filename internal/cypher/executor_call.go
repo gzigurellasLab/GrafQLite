@@ -415,13 +415,16 @@ func refreshTransactionalScope(scope row, current *graph.Graph) row {
 }
 
 func refreshTransactionalValue(value any, current *graph.Graph) any {
+	if !current.Owns(value) {
+		return value
+	}
 	switch entity := value.(type) {
 	case *graph.Node:
 		if entity != nil {
 			if latest := current.Node(entity.ID); latest != nil {
 				return latest
 			}
-			return &graph.Node{ID: entity.ID} // an earlier transaction has deleted it
+			return &graph.Node{ID: entity.ID, Source: entity.Source} // an earlier transaction has deleted it
 		}
 		return entity
 	case *graph.Relationship:
@@ -429,7 +432,7 @@ func refreshTransactionalValue(value any, current *graph.Graph) any {
 			if latest := current.Rel(entity.ID); latest != nil {
 				return latest
 			}
-			return &graph.Relationship{ID: entity.ID, Start: entity.Start, End: entity.End, Type: entity.Type}
+			return &graph.Relationship{ID: entity.ID, Start: entity.Start, End: entity.End, Type: entity.Type, Source: entity.Source}
 		}
 		return entity
 	case PathValue:
