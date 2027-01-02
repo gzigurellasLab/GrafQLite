@@ -28,7 +28,7 @@ func (l *Loader) AddNode(id uint64, labels []string, props Properties) error {
 	if err := validateProps(props); err != nil {
 		return err
 	}
-	if _, exists := l.s.nodes.tree.Load(id, &Node{ID: id, Labels: labels, Props: props}); exists {
+	if _, exists := l.s.nodes.tree.Load(id, &Node{ID: id, Labels: labels, Props: props, Source: l.s.source}); exists {
 		return fmt.Errorf("graph: a second node with the ID %d", id)
 	}
 	for _, label := range labels {
@@ -47,7 +47,7 @@ func (l *Loader) AddRel(id uint64, typ string, start, end uint64, props Properti
 	if err := validateProps(props); err != nil {
 		return err
 	}
-	if _, exists := l.s.rels.tree.Load(id, &Relationship{ID: id, Type: typ, Start: start, End: end, Props: props}); exists {
+	if _, exists := l.s.rels.tree.Load(id, &Relationship{ID: id, Type: typ, Start: start, End: end, Props: props, Source: l.s.source}); exists {
 		return fmt.Errorf("graph: a second relationship with the ID %d", id)
 	}
 	l.out = append(l.out, incidence{node: start, other: end, rel: id})

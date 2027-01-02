@@ -3,6 +3,7 @@ package cypher
 import (
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/graph"
 )
@@ -213,7 +214,23 @@ func equalThreeWay(a, b any) (bool, bool) {
 	if eq, ok := temporalEqual(a, b); ok {
 		return eq, false
 	}
-	return reflect.DeepEqual(a, b), false
+	return sameEntity(a, b) || reflect.DeepEqual(a, b), false
+}
+
+// sameEntity tells whether both are the same node, relationship or path.
+func sameEntity(a, b any) bool {
+	switch a := a.(type) {
+	case *graph.Node:
+		b, ok := b.(*graph.Node)
+		return ok && a.Same(b)
+	case *graph.Relationship:
+		b, ok := b.(*graph.Relationship)
+		return ok && a.Same(b)
+	case PathValue:
+		b, ok := b.(PathValue)
+		return ok && slices.EqualFunc(a, b, sameEntity)
+	}
+	return false
 }
 
 // temporalEqual reports whether a and b are the same temporal or point type and

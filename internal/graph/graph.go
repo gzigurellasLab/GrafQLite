@@ -21,7 +21,8 @@ type Node struct {
 	ID      uint64
 	Labels  []string
 	Props   Properties
-	Deleted bool // set when removed; access after deletion is an error
+	Deleted bool   // set when removed; access after deletion is an error
+	Source  uint32 `json:"-"` // see SourceNamed
 }
 
 // firstVirtualID begins the range of IDs that a graph does not use.
@@ -40,9 +41,10 @@ type Relationship struct {
 	Start        uint64
 	End          uint64
 	Props        Properties
-	Deleted      bool  // set when removed; access after deletion is an error
-	VirtualStart *Node `json:"-"`
-	VirtualEnd   *Node `json:"-"`
+	Deleted      bool   // set when removed; access after deletion is an error
+	Source       uint32 `json:"-"` // see SourceNamed
+	VirtualStart *Node  `json:"-"`
+	VirtualEnd   *Node  `json:"-"`
 }
 
 // Direction selects traversal orientation.

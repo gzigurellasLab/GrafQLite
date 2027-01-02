@@ -49,7 +49,7 @@ func (s *InMemoryStorage) AdoptNode(id uint64, labels []string, props Properties
 	if replaced, exists := s.nodes.tree.Get(id); exists {
 		s.unlistNode(replaced)
 	}
-	node := &Node{ID: id, Labels: slices.Clone(labels), Props: cloneProps(props)}
+	node := &Node{ID: id, Labels: slices.Clone(labels), Props: cloneProps(props), Source: s.source}
 	s.nodes.put(id, node)
 	for _, label := range labels {
 		s.byLabel.writable(label, newIDs).Insert(id)
@@ -90,7 +90,7 @@ func (s *InMemoryStorage) AdoptRel(id uint64, typ string, start, end uint64, pro
 		s.unlistRel(replaced)
 	}
 	s.ensureRelationshipTypeOrder(typ)
-	relationship := &Relationship{ID: id, Type: typ, Start: start, End: end, Props: cloneProps(props)}
+	relationship := &Relationship{ID: id, Type: typ, Start: start, End: end, Props: cloneProps(props), Source: s.source}
 	s.rels.put(id, relationship)
 	s.out.Set(incidence{node: start, other: end, rel: id})
 	s.in.Set(incidence{node: end, other: start, rel: id})

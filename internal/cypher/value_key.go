@@ -24,6 +24,11 @@ func groupingKey(values []any) string {
 	return string(key)
 }
 
+func appendElementKey(key []byte, kind byte, id uint64, source uint32) []byte {
+	key = strconv.AppendUint(append(key, kind), id, 10)
+	return append(strconv.AppendUint(append(key, ':'), uint64(source), 10), ';')
+}
+
 func appendGroupingKey(key []byte, value any) []byte {
 	switch value := graph.Expand(value).(type) {
 	case nil:
@@ -48,9 +53,9 @@ func appendGroupingKey(key []byte, value any) []byte {
 	case string:
 		return appendGroupingText(key, 's', value)
 	case *graph.Node:
-		return append(strconv.AppendUint(append(key, 'n'), value.ID, 10), ';')
+		return appendElementKey(key, 'n', value.ID, value.Source)
 	case *graph.Relationship:
-		return append(strconv.AppendUint(append(key, 'r'), value.ID, 10), ';')
+		return appendElementKey(key, 'r', value.ID, value.Source)
 	case []any:
 		return appendGroupingList(key, '[', value)
 	case PathValue:

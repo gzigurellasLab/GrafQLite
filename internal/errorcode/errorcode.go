@@ -48,7 +48,7 @@ func Of(err error) string {
 	if errors.As(err, new(*cypher.SemanticError)) {
 		return "Neo.ClientError.Statement.SemanticError"
 	}
-	if errors.As(err, new(*cypher.DeletedEntityError)) {
+	if errors.As(err, new(*cypher.DeletedEntityError)) || errors.As(err, new(*cypher.ForeignElementError)) {
 		return "Neo.ClientError.Statement.EntityNotFound"
 	}
 	if errors.As(err, new(*cypher.ArithmeticError)) {

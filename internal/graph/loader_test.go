@@ -34,6 +34,13 @@ func TestLoader(t *testing.T) {
 		must(want.AdoptRel(id, typ, start, end, props))
 	}
 	got := loader.Graph()
+	for _, node := range want.Nodes() {
+		node.Source = got.e.(*InMemoryStorage).source
+	}
+	for _, relationship := range want.Rels() {
+		relationship.Source = got.e.(*InMemoryStorage).source
+	}
+	want.e.(*InMemoryStorage).source = got.e.(*InMemoryStorage).source
 	compare := func() {
 		t.Helper()
 		got.Publish()
