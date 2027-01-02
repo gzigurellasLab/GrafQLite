@@ -26,7 +26,7 @@ func authorizeProcedure(name string, roles []string, may heldPrivileges) (booste
 		return false, fmt.Errorf("procedure %s is not executable by the current user roles", name)
 	}
 	switch strings.ToLower(name) {
-	case "dbms.recreatedatabase":
+	case "dbms.recreatedatabase", "dbms.cluster.recreatedatabase":
 		for _, action := range []string{"CREATE DATABASE", "DROP DATABASE"} {
 			granted, denied := may(privilegeRequirement{
 				Scope: "DBMS", Action: action, Element: "*",

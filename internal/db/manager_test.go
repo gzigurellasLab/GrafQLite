@@ -162,7 +162,7 @@ func TestManagerRecreateDatabaseClearDataRetainsCatalogAndAccessMode(t *testing.
 	if err := manager.SetAccess("recreate_target", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.RecreateDatabaseClearData("recreate_target"); err != nil {
+	if err := recreateEmpty(manager, "recreate_target"); err != nil {
 		t.Fatalf("recreate managed database: %v", err)
 	}
 	if resolved, err := manager.Get("recreate_alias"); err != nil || resolved == database {
@@ -276,14 +276,14 @@ func TestManagerRecreateDatabaseClearDataSupportsOfflineAndRejectsUnsupportedTar
 	}
 	manager.topology.Replicas["replicated_recreate"] = []string{"remote-secondary"}
 	for _, name := range []string{"", "../escape", "system", "missing_recreate", "composite_recreate", "remote_recreate", "replicated_recreate"} {
-		if err := manager.RecreateDatabaseClearData(name); err == nil {
+		if err := recreateEmpty(manager, name); err == nil {
 			t.Errorf("recreate unsupported target %q succeeded", name)
 		}
 	}
 	if err := manager.Stop("offline_recreate"); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.RecreateDatabaseClearData("offline_recreate"); err != nil {
+	if err := recreateEmpty(manager, "offline_recreate"); err != nil {
 		t.Fatalf("recreate offline local database: %v", err)
 	}
 	if manager.offline["offline_recreate"] {
@@ -313,7 +313,7 @@ func TestManagerRecreateDatabaseClearDataRejectsLegacyDirectoryStore(t *testing.
 		t.Fatal(err)
 	}
 	defer manager.Close()
-	if err := manager.RecreateDatabaseClearData("legacy_recreate"); err == nil {
+	if err := recreateEmpty(manager, "legacy_recreate"); err == nil {
 		t.Fatal("recreate accepted a legacy directory-backed store")
 	}
 }
@@ -341,7 +341,7 @@ func TestManagerRecreateDatabaseClearDataRollsBackOfflineCatalogFailure(t *testi
 	if err := os.Mkdir(filepath.Join(root, "offline.json.tmp"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.RecreateDatabaseClearData("offline_rollback"); err == nil {
+	if err := recreateEmpty(manager, "offline_rollback"); err == nil {
 		t.Fatal("recreation unexpectedly succeeded when offline catalog persistence fails")
 	}
 	if !manager.offline["offline_rollback"] || manager.dbs["offline_rollback"] != nil {
@@ -376,7 +376,7 @@ func TestManagerRecreateDatabaseClearDataRejectsAmbiguousManagedPaths(t *testing
 	if err := os.Mkdir(filepath.Join(root, "ambiguous_recreate"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.RecreateDatabaseClearData("ambiguous_recreate"); err == nil {
+	if err := recreateEmpty(manager, "ambiguous_recreate"); err == nil {
 		t.Fatal("recreation accepted conflicting legacy and native paths")
 	}
 }
@@ -398,7 +398,7 @@ func TestManagerRecreateDatabaseClearDataRejectsInvalidStoredOptions(t *testing.
 		t.Fatal(err)
 	}
 	manager.databaseOptions["option_failure"] = map[string]any{"txLogEnrichment": int64(9)}
-	if err := manager.RecreateDatabaseClearData("option_failure"); err == nil {
+	if err := recreateEmpty(manager, "option_failure"); err == nil {
 		t.Fatal("recreation accepted invalid persisted database options")
 	}
 	reopened, err := manager.Get("option_failure")
@@ -453,7 +453,7 @@ func TestManagerRecreateDatabaseClearDataRollsBackInstallRenameFailure(t *testin
 		}
 		return nativeRename(source, target)
 	}
-	if err := manager.recreateDatabaseClearData("recreate_failure", ops); err == nil || !strings.Contains(err.Error(), "injected staging rename failure") {
+	if err := manager.replaceDatabase("recreate_failure", "", ops); err == nil || !strings.Contains(err.Error(), "injected staging rename failure") {
 		t.Fatalf("staging rename failure = %v", err)
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -475,7 +475,7 @@ func TestManagerRecreateDatabaseClearDataReopensOriginalAfterInitialRenameFailur
 		}
 		return nativeRename(source, target)
 	}
-	if err := manager.recreateDatabaseClearData("recreate_failure", ops); err == nil || !strings.Contains(err.Error(), "injected original rename failure") {
+	if err := manager.replaceDatabase("recreate_failure", "", ops); err == nil || !strings.Contains(err.Error(), "injected original rename failure") {
 		t.Fatalf("original rename failure = %v", err)
 	}
 	assertOriginalRecreateFailureGraph(t, manager)
@@ -494,7 +494,7 @@ func TestManagerRecreateDatabaseClearDataRestoresOriginalAfterReopenFailure(t *t
 		}
 		return nativeOpen(candidate)
 	}
-	if err := manager.recreateDatabaseClearData("recreate_failure", ops); err == nil || !strings.Contains(err.Error(), "injected recreated-store open failure") {
+	if err := manager.replaceDatabase("recreate_failure", "", ops); err == nil || !strings.Contains(err.Error(), "injected recreated-store open failure") {
 		t.Fatalf("recreated-store open failure = %v", err)
 	}
 	assertOriginalRecreateFailureGraph(t, manager)
@@ -519,7 +519,7 @@ func TestManagerRecreateDatabaseClearDataReportsSyncFailureWithNewStoreAvailable
 			_ = os.Remove(backupPath)
 		}
 	})
-	if err := manager.recreateDatabaseClearData("recreate_failure", ops); err == nil || !strings.Contains(err.Error(), "injected directory sync failure") {
+	if err := manager.replaceDatabase("recreate_failure", "", ops); err == nil || !strings.Contains(err.Error(), "injected directory sync failure") {
 		t.Fatalf("directory sync failure = %v", err)
 	}
 	database, err := manager.Get("recreate_failure")
@@ -2682,3 +2682,7 @@ func TestManagerDefaultAllocationNumbersPersistAndValidate(t *testing.T) {
 }
 
 func intPointerForTest(value int) *int { return &value }
+
+func recreateEmpty(m *Manager, name string) error {
+	return m.Recreate(name, map[string]any{"clearData": true})
+}

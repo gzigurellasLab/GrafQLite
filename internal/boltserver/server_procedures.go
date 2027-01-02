@@ -79,6 +79,9 @@ func (s *Server) callServerProcedure(user, name string, arguments []any) ([][]an
 	case "dbms.showTopologyGraphConfig":
 		allocator, primaries, secondaries, defaultDatabase, autoEnable, replicas := s.manager.TopologyGraphConfig()
 		return [][]any{{allocator, int64(primaries), int64(secondaries), defaultDatabase, autoEnable, int64(replicas)}}, nil
+	case "dbms.recreateDatabase":
+		options, _ := arguments[1].(map[string]any)
+		return nil, s.manager.Recreate(text(0), options)
 	case "dbms.cluster.setAutomaticallyEnableFreeServers":
 		return nil, s.manager.SetAutomaticallyEnableFreeServers(flag(0))
 	case "dbms.cluster.cordonServer":

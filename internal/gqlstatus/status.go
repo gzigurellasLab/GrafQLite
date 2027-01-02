@@ -294,6 +294,7 @@ var conditions = map[string]condition{
 	"51N53": {"system configuration or operation exception", "number of secondaries out of range", "Cannot `%v` database topology. Number of secondaries `%v` needs to be at least 0 and may not exceed `%v`."},
 	"51N54": {"system configuration or operation exception", "cannot reallocate", "Failed to calculate reallocation for databases. %s"},
 	"51N55": {"system configuration or operation exception", "cannot create additional database", "Failed to create the database `%s`. The limit of databases is reached. Either increase the limit using the config setting %s or drop a database."},
+	"51N56": {"system configuration or operation exception", "topology out of range", "The number of `%v` seeding servers `%v` is larger than the desired number of `%v` allocations `%v`."},
 	"51N57": {"system configuration or operation exception", "generic topology modification error", "Unexpected error while picking allocations. %v"},
 	"51N66": {"system configuration or operation exception", "resource exhaustion", "Insufficient resources to complete the request."},
 	"51N72": {"system configuration or operation exception", "memory pool out of memory", "Failed to allocate memory in a memory pool."},

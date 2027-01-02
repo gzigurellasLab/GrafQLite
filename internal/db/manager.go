@@ -34,7 +34,8 @@ type Manager struct {
 }
 
 type databaseRecreateQueue struct {
-	names []string
+	manager *Manager
+	todo    []func() error
 }
 
 type databasePromotionRequest struct {
@@ -71,8 +72,11 @@ func nativeDatabaseRecreateFileOps() databaseRecreateFileOps {
 	}
 }
 
-func (q *databaseRecreateQueue) schedule(name string) error {
-	q.names = append(q.names, name)
+func (q *databaseRecreateQueue) schedule(name string, options map[string]any) error {
+	if _, err := q.manager.readRecreation(name, options); err != nil {
+		return err
+	}
+	q.todo = append(q.todo, func() error { return q.manager.Recreate(name, options) })
 	return nil
 }
 
@@ -779,9 +783,9 @@ func (m *Manager) QueryParams(selectedDatabase, query string, params cypher.Para
 		return nil, err
 	}
 	queryParams := m.withDatabaseLanguage(selectedDatabase, parsed, m.withDatabaseContext(databaseName, params))
-	recreateQueue := &databaseRecreateQueue{}
+	recreateQueue := &databaseRecreateQueue{manager: m}
 	promotionQueue := &databasePromotionQueue{}
-	queryParams[cypher.DatabaseRecreateParam] = recreateQueue.schedule
+	queryParams[cypher.DatabaseRecreateParam] = cypher.DatabaseRecreator(recreateQueue.schedule)
 	queryParams[cypher.DatabasePromoteReplicaParam] = promotionQueue.schedule
 	before := database.Begin().CommitID()
 	beforeSchema, _ := topologySchemaStatements(snapshotTopologySchema(database))
@@ -820,12 +824,9 @@ func (m *Manager) runScheduledDatabaseRecreates(queue *databaseRecreateQueue) er
 	if queue == nil {
 		return nil
 	}
-	for _, name := range queue.names {
-		if err := m.RecreateDatabaseClearData(name); err != nil {
-			if strings.Contains(strings.ToLower(err.Error()), "does not exist") {
-				return fmt.Errorf("An unexpected error has occurred: Failed to recreate the specified database '%s': No database exists with that name or alias.", name)
-			}
-			return fmt.Errorf("dbms.recreateDatabase: %w", err)
+	for _, recreate := range queue.todo {
+		if err := recreate(); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -1959,16 +1960,9 @@ func (m *Manager) persistDatabaseAccessMode(name string, readOnly bool) error {
 	return m.saveTopologyLocked(next)
 }
 
-// RecreateDatabaseClearData atomically replaces a managed native single-file
-// database with an empty store. Manager-level privileges, aliases, options,
-// topology allocation, and access mode are retained. Cluster seeding and
-// topology changes are deliberately not emulated by this local operation.
-func (m *Manager) RecreateDatabaseClearData(name string) error {
-	name = m.FoldName(name)
-	return m.recreateDatabaseClearData(name, nativeDatabaseRecreateFileOps())
-}
-
-func (m *Manager) recreateDatabaseClearData(name string, fileOps databaseRecreateFileOps) error {
+// replaceDatabase puts an empty database, or the content of an archive, in the
+// place of a database. If that fails, the old one stays.
+func (m *Manager) replaceDatabase(name, archive string, fileOps databaseRecreateFileOps) error {
 	name = m.CanonicalName(name)
 	if err := validateDatabaseName(name); err != nil {
 		return err
@@ -2021,9 +2015,21 @@ func (m *Manager) recreateDatabaseClearData(name string, fileOps databaseRecreat
 	if err := fileOps.remove(stagePath); err != nil {
 		return err
 	}
+	if archive != "" {
+		if err := storage.RestoreNativeArchive(archive, stagePath); err != nil {
+			_ = fileOps.remove(stagePath)
+			return err
+		}
+	}
 	staged, err := fileOps.openSingle(stagePath)
 	if err != nil {
+		_ = fileOps.remove(stagePath)
 		return fmt.Errorf("initialize recreated database: %w", err)
+	}
+	if err := staged.becomeIndependent(); err != nil {
+		_ = staged.Close()
+		_ = fileOps.remove(stagePath)
+		return fmt.Errorf("check the archive: %w", err)
 	}
 	staged.databaseName = name
 	if err := applyStoredDatabaseOptions(staged, m.databaseOptions[name]); err != nil {
