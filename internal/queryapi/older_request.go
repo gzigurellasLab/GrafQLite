@@ -13,6 +13,8 @@ import (
 type olderStatement struct {
 	text       string
 	parameters map[string]any
+	contents   []string // of each row: row, graph, or both
+	counted    bool     // the client wants to know what has changed
 }
 
 // olderStatements reads the statements of a body one after another: Neo4j runs
@@ -115,8 +117,10 @@ func tokenName(token json.Token) string {
 
 func readOlderStatement(sent []byte) (olderStatement, error) {
 	var fields struct {
-		Statement  *text           `json:"statement"`
-		Parameters json.RawMessage `json:"parameters"`
+		Statement    *text           `json:"statement"`
+		Parameters   json.RawMessage `json:"parameters"`
+		Contents     []text          `json:"resultDataContents"`
+		IncludeStats json.RawMessage `json:"includeStats"`
 	}
 	if sent[0] != '{' {
 		return olderStatement{}, errNoText
@@ -140,6 +144,23 @@ func readOlderStatement(sent []byte) (olderStatement, error) {
 		if statement.parameters[name], err = plainParameter(value); err != nil {
 			return olderStatement{}, errNotMappable
 		}
+	}
+	switch string(fields.IncludeStats) {
+	case "true":
+		statement.counted = true
+	case "", "null", "false":
+	default:
+		return olderStatement{}, errNotJSON
+	}
+	for _, content := range fields.Contents {
+		name := strings.ToLower(string(content))
+		if name != "row" && name != "graph" {
+			return olderStatement{}, &failure{"Neo.DatabaseError.Statement.ExecutionFailed", "Invalid result data content specifier: " + string(content)}
+		}
+		statement.contents = append(statement.contents, name)
+	}
+	if len(statement.contents) == 0 {
+		statement.contents = []string{"row"}
 	}
 	return statement, nil
 }

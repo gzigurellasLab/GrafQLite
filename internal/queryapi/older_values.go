@@ -95,9 +95,9 @@ func metaOf(value any) []string {
 	kind := "null"
 	switch value := value.(type) {
 	case node:
-		return []string{elementMeta("node", value.number, value.id)}
+		return []string{elementMeta("node", value.number, value.id, value.deleted)}
 	case relationship:
-		return []string{elementMeta("relationship", value.number, value.id)}
+		return []string{elementMeta("relationship", value.number, value.id, value.deleted)}
 	case path:
 		return []string{"[" + strings.Join(metaOf([]any(value)), ",") + "]"}
 	case []any:
@@ -133,8 +133,8 @@ func metaOf(value any) []string {
 	return []string{`{"type":"` + kind + `"}`}
 }
 
-func elementMeta(kind string, number int64, id string) string {
+func elementMeta(kind string, number int64, id string, deleted bool) string {
 	text := append([]byte(`{"id":`), strconv.FormatInt(number, 10)...)
 	text = appendText(append(text, `,"elementId":`...), id)
-	return string(text) + `,"type":"` + kind + `","deleted":false}`
+	return string(text) + `,"type":"` + kind + `","deleted":` + strconv.FormatBool(deleted) + "}"
 }

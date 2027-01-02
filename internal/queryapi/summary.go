@@ -1,6 +1,7 @@
 package queryapi
 
 import (
+	"iter"
 	"strconv"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
@@ -40,7 +41,7 @@ func appendSummary(text []byte, summary map[string]any, work work, value appendV
 				fields[i].value = changed
 			}
 		}
-		text = appendFields(append(text, `,"counters":`...), fields)
+		text = append(appendFields(append(text, `,"counters":`...), fields, '{'), '}')
 	}
 	var err error
 	for _, plan := range []struct{ name, key string }{{"queryPlan", "plan"}, {"profiledQueryPlan", "profile"}} {
@@ -67,34 +68,40 @@ type field struct {
 	value any // a simple one
 }
 
-func appendFields(text []byte, fields []field) []byte {
-	for i, field := range fields {
-		text = append(text, "{,"[min(i, 1)])
+// appendFields adds fields after a first character, and leaves the object open.
+func appendFields(text []byte, fields []field, first byte) []byte {
+	for _, field := range fields {
+		text = append(text, first)
 		text = append(text, `"`+field.name+`":`...)
 		text, _ = plain(text, field.value) // simple values have no errors
+		first = ','
 	}
-	return append(text, '}')
+	return text
+}
+
+// notificationsIn returns the statuses of a result that are notifications, with
+// their diagnostic records.
+func notificationsIn(statuses any) iter.Seq2[map[string]any, map[string]any] {
+	return func(yield func(map[string]any, map[string]any) bool) {
+		list, _ := statuses.([]any)
+		for _, item := range list {
+			status, _ := item.(map[string]any)
+			record, _ := status["diagnostic_record"].(map[string]any)
+			if textOf(status["neo4j_code"]) != "" && !yield(status, record) {
+				return
+			}
+		}
+	}
 }
 
 // appendNotifications adds the notifications among the statuses of a result.
 func appendNotifications(text []byte, statuses any) []byte {
-	list, _ := statuses.([]any)
 	separator := `,"notifications":[`
-	for _, item := range list {
-		status, _ := item.(map[string]any)
-		if textOf(status["neo4j_code"]) == "" {
-			continue
-		}
-		record, _ := status["diagnostic_record"].(map[string]any)
+	for status, record := range notificationsIn(statuses) {
 		text = appendFields(append(text, separator...), []field{
 			{"code", status["neo4j_code"]}, {"description", status["description"]}, {"severity", record["_severity"]}, {"title", status["title"]},
-		})
-		if position, ok := record["_position"].(map[string]any); ok {
-			text = append(text[:len(text)-1], `,"position":`...)
-			text = appendFields(text, []field{{"offset", position["offset"]}, {"line", position["line"]}, {"column", position["column"]}})
-			text = append(text, '}')
-		}
-		text = append(text[:len(text)-1], `,"category":`...)
+		}, '{')
+		text = append(appendPosition(text, record), `,"category":`...)
 		text = append(appendText(text, textOf(record["_classification"])), '}')
 		separator = ","
 	}
@@ -102,6 +109,16 @@ func appendNotifications(text []byte, statuses any) []byte {
 		text = append(text, ']')
 	}
 	return text
+}
+
+// appendPosition adds where in the statement the reason for a notification is.
+func appendPosition(text []byte, record map[string]any) []byte {
+	position, ok := record["_position"].(map[string]any)
+	if !ok {
+		return text
+	}
+	text = appendFields(append(text, `,"position":`...), []field{{"offset", position["offset"]}, {"line", position["line"]}, {"column", position["column"]}}, '{')
+	return append(text, '}')
 }
 
 // appendPlan adds an operator with those below it. Only its arguments have the

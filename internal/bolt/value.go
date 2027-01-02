@@ -20,6 +20,9 @@ type Dialect struct {
 	Vectors bool
 	// UUIDs writes a UUID as a type of its own, from Bolt 6.1, and not as a text.
 	UUIDs bool
+	// Deletions writes an element without its properties if it is deleted.
+	// Drivers cannot read that.
+	Deletions bool
 	// Database is where the elements are. It is part of their element ids.
 	Database string
 	Foreign  *cypher.ForeignElements // from other databases
@@ -136,6 +139,14 @@ func (d Dialect) encodeMap(p *Packer, m map[string]any) {
 	}
 }
 
+func (d Dialect) encodeProperties(p *Packer, properties map[string]any, deleted bool) {
+	if deleted && d.Deletions {
+		p.PackNull()
+	} else {
+		d.encodeMap(p, properties)
+	}
+}
+
 func (d Dialect) encodeNode(p *Packer, n *graph.Node) {
 	fields := 3
 	if d.ElementIDs {
@@ -144,7 +155,7 @@ func (d Dialect) encodeNode(p *Packer, n *graph.Node) {
 	p.PackStructStart(tagNode, fields)
 	p.PackInt(int64(n.ID))
 	encodeList(d, p, n.Labels)
-	d.encodeMap(p, n.Props)
+	d.encodeProperties(p, n.Props, n.Deleted)
 	if d.ElementIDs {
 		p.PackString(d.Foreign.IDsIn(d.Database, n).Element)
 	}
@@ -160,7 +171,7 @@ func (d Dialect) encodeRelationship(p *Packer, r *graph.Relationship) {
 	p.PackInt(int64(r.Start))
 	p.PackInt(int64(r.End))
 	p.PackString(r.Type)
-	d.encodeMap(p, r.Props)
+	d.encodeProperties(p, r.Props, r.Deleted)
 	if d.ElementIDs {
 		ids := d.Foreign.IDsIn(d.Database, r)
 		p.PackString(ids.Element)
@@ -212,7 +223,7 @@ func (d Dialect) encodePath(p *Packer, path cypher.PathValue) {
 		p.PackStructStart(tagUnboundRelationship, fields)
 		p.PackInt(int64(r.ID))
 		p.PackString(r.Type)
-		d.encodeMap(p, r.Props)
+		d.encodeProperties(p, r.Props, r.Deleted)
 		if d.ElementIDs {
 			p.PackString(d.Foreign.IDsIn(d.Database, r).Element)
 		}
