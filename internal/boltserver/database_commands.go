@@ -2,6 +2,7 @@ package boltserver
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"slices"
 
@@ -193,6 +194,9 @@ func (s *Server) createInCluster(c *databaseCommand) error {
 	if c.Replace && c.seed.Server != "" {
 		return argumentError("Failed to create the specified database '%s': the option 'existingDataSeedServer' is not possible with CREATE OR REPLACE DATABASE.", c.name)
 	}
+	if c.seed.Options.Secret != "" { // the catalogs of all servers would have them
+		return argumentError("Failed to create the specified database '%s': the option 'seedCredentials' is not possible in a cluster. Give the servers credentials in their environment.", c.name)
+	}
 	if c.Replace && s.manager.IsCompositeDatabase(c.name) {
 		if err := s.manager.DropComposite(c.name, true); err != nil {
 			return err
@@ -218,9 +222,15 @@ func (s *Server) createDatabase(c *databaseCommand) error {
 		return argumentError("Failed to create the specified database '%s': the option 'existingDataSeedServer' needs a cluster.", c.name)
 	}
 	if c.seed.URI != "" {
-		if err := s.manager.ValidateSeedArchive(c.seed.URI); err != nil {
+		archive, remove, err := s.manager.FetchArchive(context.Background(), c.name, c.seed)
+		if err != nil {
 			return err
 		}
+		defer remove()
+		if err := s.manager.ValidateSeedArchive(archive); err != nil {
+			return err
+		}
+		c.seed.URI = archive
 	}
 	if c.Replace && s.manager.Exists(c.name) {
 		if err := s.dropReplacedDatabase(c.name); err != nil {

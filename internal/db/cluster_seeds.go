@@ -1,12 +1,17 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/gzigurellasLab/GrafQLite/internal/cypher"
 	"github.com/gzigurellasLab/GrafQLite/internal/gqlstatus"
 	"github.com/gzigurellasLab/GrafQLite/internal/storage"
 )
@@ -17,6 +22,74 @@ type Seed struct {
 	// Server is the one that has a file with the name of the database, and
 	// founds the group with it. In a command, it can be the name of the server.
 	Server string `json:"server,omitempty"`
+	// Database is the name of the one whose newest archive is wanted, if the URI
+	// names a server without a file. "" stands for the name of the new one.
+	Database string             `json:"database,omitempty"`
+	Options  cypher.SeedOptions `json:"options,omitzero"`
+}
+
+// FetchArchive returns a file with the archive that a seed names. The caller
+// calls remove once it does not need it anymore.
+func (m *Manager) FetchArchive(ctx context.Context, name string, seed Seed) (path string, remove func(), err error) {
+	parsed, err := url.Parse(seed.URI)
+	if err != nil || parsed.Scheme == "" {
+		return seed.URI, func() {}, nil
+	}
+	if strings.EqualFold(parsed.Scheme, "file") {
+		return parsed.Path, func() {}, nil
+	}
+	var source io.ReadCloser
+	if strings.EqualFold(parsed.Scheme, "server") {
+		source, err = m.openSeedOf(ctx, parsed.Host, strings.TrimPrefix(parsed.Path, "/"), cmp.Or(seed.Database, name))
+	} else {
+		source, err = cypher.OpenSeed(ctx, seed.URI, seed.Options)
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("read %s: %w", parsed.Redacted(), err)
+	}
+	stop := context.AfterFunc(ctx, func() { _ = source.Close() })
+	defer stop()
+	defer func() { _ = source.Close() }()
+	archive, err := os.CreateTemp(m.root, ".seed-*.archive")
+	if err != nil {
+		return "", nil, err
+	}
+	remove = func() { _ = os.Remove(archive.Name()) }
+	_, err = io.Copy(archive, source)
+	if err = errors.Join(err, archive.Close()); err != nil {
+		remove()
+		return "", nil, fmt.Errorf("read %s: %w", parsed.Redacted(), err)
+	}
+	return archive.Name(), remove, nil
+}
+
+// OpenSeedFile opens an archive in the seeds directory of this server, or the
+// newest one of a database if the file has no name.
+func (m *Manager) OpenSeedFile(file, database string) (*os.File, error) {
+	return cypher.OpenSeedFile(m.root, file, database)
+}
+
+func (m *Manager) openSeedOf(ctx context.Context, selector, file, database string) (io.ReadCloser, error) {
+	m.mu.RLock()
+	index := findManagedServer(m.topology, selector)
+	var server ManagedServer
+	if index >= 0 {
+		server = m.topology.Servers[index]
+	}
+	m.mu.RUnlock()
+	switch {
+	case index < 0:
+		return nil, fmt.Errorf("server '%s' does not exist", selector)
+	case m.cluster != nil && server.ID != m.cluster.server:
+		return m.cluster.view.ReadSeed(ctx, server.ID, file, database)
+	case m.cluster == nil && !server.Local:
+		return nil, fmt.Errorf("server '%s' is not this server", selector)
+	}
+	archive, err := m.OpenSeedFile(file, database)
+	if err != nil {
+		return nil, err
+	}
+	return archive, nil
 }
 
 // allocateFrom is allocate for a database that a given server has to found.
@@ -50,13 +123,15 @@ func (m *Manager) FetchSeed(ctx context.Context, name string, database *ClusterD
 	if err := storage.RemoveFile(path); err != nil { // from before a crash
 		return err
 	}
-	var err error
-	if database.Seed.URI != "" {
-		err = RestoreArchive(database.Seed.URI, path)
-	} else {
-		err = RestoreSingleFile(filepath.Join(m.root, ".databases", name+".gqlite"), path)
+	if database.Seed.URI == "" {
+		return errors.Join(RestoreSingleFile(filepath.Join(m.root, ".databases", name+".gqlite"), path), ctx.Err())
 	}
-	return errors.Join(err, ctx.Err())
+	archive, remove, err := m.FetchArchive(ctx, name, *database.Seed)
+	if err != nil {
+		return err
+	}
+	defer remove()
+	return errors.Join(RestoreArchive(archive, path), ctx.Err())
 }
 
 // InstallSeed ends what FetchSeed began.

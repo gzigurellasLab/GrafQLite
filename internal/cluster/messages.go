@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/gzigurellasLab/GrafQLite/internal/consensus"
 	"github.com/gzigurellasLab/GrafQLite/internal/db"
@@ -58,7 +60,40 @@ func (n *Node) handler() http.Handler {
 	mux.Handle("POST /status", answer(n.exchangeStatus))
 	mux.Handle("POST /promise", answer(n.givePromise))
 	mux.Handle("POST /join", answer(n.letJoin))
+	mux.HandleFunc("POST /seed", n.sendSeed)
 	return mux
+}
+
+type seedRequest struct {
+	File     string `json:"file,omitempty"`
+	Database string `json:"database,omitempty"`
+}
+
+func (n *Node) sendSeed(w http.ResponseWriter, r *http.Request) {
+	var wanted seedRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxMessage)).Decode(&wanted); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	archive, err := n.manager.OpenSeedFile(wanted.File, wanted.Database)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	defer func() { _ = archive.Close() }()
+	if info, err := archive.Stat(); err == nil {
+		w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	}
+	_, _ = io.Copy(w, archive) // the other side notices a part
+}
+
+// ReadSeed reads an archive in the seeds directory of another server.
+func (n *Node) ReadSeed(ctx context.Context, server, file, database string) (io.ReadCloser, error) {
+	peer, live := n.livePeers()[server]
+	if !live {
+		return nil, errors.New("the server is unavailable")
+	}
+	return send(ctx, n, peer.Addresses.Cluster, "seed", seedRequest{file, database})
 }
 
 // answer makes a function one of the messages that a server understands.
@@ -82,9 +117,23 @@ func answer[Q, A any](do func(Q) (A, error)) http.Handler {
 // ask sends a message to another server.
 func ask[A any](ctx context.Context, n *Node, address, message string, question any) (A, error) {
 	var result A
-	data, err := json.Marshal(question)
+	response, err := send(ctx, n, address, message, question)
 	if err != nil {
 		return result, err
+	}
+	defer func() { _ = response.Close() }()
+	body, err := io.ReadAll(io.LimitReader(response, maxMessage))
+	if err != nil {
+		return result, err
+	}
+	return result, json.Unmarshal(body, &result)
+}
+
+// send returns the answer to a message. The caller closes it.
+func send(ctx context.Context, n *Node, address, message string, question any) (io.ReadCloser, error) {
+	data, err := json.Marshal(question)
+	if err != nil {
+		return nil, err
 	}
 	scheme := "http"
 	if n.config.TLS != nil {
@@ -92,19 +141,16 @@ func ask[A any](ctx context.Context, n *Node, address, message string, question 
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, scheme+"://"+address+"/"+message, bytes.NewReader(data))
 	if err != nil {
-		return result, err
+		return nil, err
 	}
 	response, err := n.client.Do(request)
 	if err != nil {
-		return result, err
-	}
-	defer func() { _ = response.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxMessage))
-	if err != nil {
-		return result, err
+		return nil, err
 	}
 	if response.StatusCode != http.StatusOK {
-		return result, fmt.Errorf("server %s: %s", address, bytes.TrimSpace(body))
+		defer func() { _ = response.Body.Close() }()
+		reason, _ := io.ReadAll(io.LimitReader(response.Body, maxMessage))
+		return nil, fmt.Errorf("server %s: %s", address, bytes.TrimSpace(reason))
 	}
-	return result, json.Unmarshal(body, &result)
+	return response.Body, nil
 }

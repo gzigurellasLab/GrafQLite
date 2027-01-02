@@ -22,7 +22,7 @@ func movedRegion(response *http.Response) bool {
 
 // newS3Request returns the request that reads an object in a region, or in the
 // configured one if it is empty.
-func newS3Request(ctx context.Context, named object, region string) (*http.Request, error) {
+func newS3Request(ctx context.Context, named object, region string, options Options) (*http.Request, error) {
 	profile := loadAWSProfile()
 	region = cmp.Or(region, profile.region())
 	address, err := s3Address(named, profile, region)
@@ -33,9 +33,11 @@ func newS3Request(ctx context.Context, named object, region string) (*http.Reque
 	if err != nil {
 		return nil, err
 	}
-	credentials, err := findAWSCredentials(ctx, profile)
-	if err != nil {
-		return nil, fmt.Errorf("credentials of Amazon S3: %w", err)
+	credentials := awsCredentials{key: options.Key, secret: options.Secret}
+	if credentials.key == "" {
+		if credentials, err = findAWSCredentials(ctx, profile); err != nil {
+			return nil, fmt.Errorf("credentials of Amazon S3: %w", err)
+		}
 	}
 	if credentials.key != "" {
 		signS3(request, credentials, region, time.Now())

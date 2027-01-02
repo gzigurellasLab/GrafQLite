@@ -2,15 +2,21 @@ package cypher
 
 import (
 	"maps"
+	"slices"
 	"strings"
 )
 
 const hiddenPassword = "******"
 
 // HidePasswords returns a query and its parameters for a list of queries: the
-// passwords of administration commands are ******.
+// passwords of administration commands, and the credentials of archives, are
+// ******.
 func HidePasswords(query string, parameters map[string]any) (string, map[string]any) {
-	if !strings.Contains(strings.ToLower(query), "password") {
+	lower := strings.ToLower(query)
+	if strings.Contains(lower, "options") {
+		parameters = hideSeedCredentials(parameters)
+	}
+	if !strings.Contains(lower, "password") && !strings.Contains(lower, "seedcredentials") {
 		return query, parameters
 	}
 	toks, err := lex(query)
@@ -36,6 +42,10 @@ func HidePasswords(query string, parameters map[string]any) (string, map[string]
 	}
 	p := &parser{toks: toks, src: query}
 	for ; p.peek().kind != tEOF; p.pos++ {
+		if strings.EqualFold(p.peek().text, "seedCredentials") && p.toks[p.pos+1].kind == tColon {
+			hide(p.toks[p.pos+2])
+			continue
+		}
 		if !p.atWord("password") {
 			continue
 		}
@@ -54,4 +64,20 @@ func HidePasswords(query string, parameters map[string]any) (string, map[string]
 		hide(p.toks[p.pos+1])
 	}
 	return text.String() + query[written:], parameters
+}
+
+func hideSeedCredentials(parameters map[string]any) map[string]any {
+	shown := parameters
+	for name, value := range parameters {
+		options, _ := value.(map[string]any)
+		for _, option := range slices.Collect(maps.Keys(options)) {
+			if !strings.EqualFold(option, "seedCredentials") {
+				continue
+			}
+			options, shown = maps.Clone(options), maps.Clone(shown)
+			options[option] = hiddenPassword
+			shown[name] = options
+		}
+	}
+	return shown
 }

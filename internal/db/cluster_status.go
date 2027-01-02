@@ -2,6 +2,8 @@ package db
 
 import (
 	"cmp"
+	"context"
+	"io"
 	"maps"
 	"net"
 	"slices"
@@ -22,6 +24,9 @@ type ClusterView interface {
 	// HasFiles tells whether a server has the files of a copy, also of one that
 	// is not open.
 	HasFiles(server, id string) bool
+	// ReadSeed reads an archive in the seeds directory of a server, or the
+	// newest one of a database if the file has no name.
+	ReadSeed(ctx context.Context, server, file, database string) (io.ReadCloser, error)
 }
 
 // CatalogCopy is the ID of the copies of the catalogs.

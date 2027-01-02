@@ -84,6 +84,29 @@ func TestSeedsOfDatabases(t *testing.T) {
 	s.refuse(`CREATE OR REPLACE DATABASE films OPTIONS {existingDataSeedServer: 'nobody'}`, "CREATE OR REPLACE")
 }
 
+func TestSeedsInTheDirectoryOfAServer(t *testing.T) {
+	s := newTestClusterWithClients(t, 3)
+	_, archive := writeFilms(t)
+	content, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range s.roots { // every one has another database
+		seeds := filepath.Join(s.roots[i], "seeds")
+		if err := os.Mkdir(seeds, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		name := []string{"first", "second", "third"}[i]
+		if err := os.WriteFile(filepath.Join(seeds, name+".backup"), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		server := s.command(`SHOW SERVERS YIELD * WHERE address = '` + s.addresses[i].Bolt + `' RETURN serverId`)[0]
+		s.command(`CREATE DATABASE ` + name + ` TOPOLOGY 2 PRIMARIES OPTIONS {seedURI: 'server://` + server + `/'} WAIT 30 SECONDS`)
+		s.expect(name, 2, filmsQuery, "[[Heat 2]]")
+	}
+	s.refuse(`CYPHER 5 CREATE DATABASE more OPTIONS {seedURI: 's3://bands/a.backup', seedCredentials: 'KEY;secret'}`, "not possible in a cluster")
+}
+
 func TestSeedsFromAClusterBeginANewHistory(t *testing.T) {
 	s := newTestClusterWithClients(t, 3)
 	s.command(`CREATE DATABASE films TOPOLOGY 3 PRIMARIES WAIT 30 SECONDS`)

@@ -246,6 +246,10 @@ var generalSettings = []setting{
 		description: "The names of databases that are read-only. They need not exist yet."},
 	{name: writableNamesSetting, valid: databaseNames, dynamic: true, used: true,
 		description: "The names of databases that are not read-only if " + readOnlySetting + " is true. They need not exist yet."},
+	{name: seedProvidersSetting, value: "CloudSeedProvider,FileSeedProvider,ServerSeedProvider", valid: someSeedProviders, used: true,
+		description: "From where CREATE DATABASE reads archives: CloudSeedProvider for s3:, gs:, and azb:, FileSeedProvider for file:, ServerSeedProvider for server:, and URLConnectionSeedProvider for http:, https:, and ftp:."},
+	{name: seedDirectorySetting, value: "seeds", valid: aPath, used: true,
+		description: "The directory of the archives that server: names. It is relative to the directory of the databases."},
 	{name: logDirectorySetting, valid: aPath, nullable: true, used: true,
 		description: "The directory of the query log. Without it, there is none."},
 	{name: importDirectorySetting, valid: aPath, nullable: true, used: true,
@@ -358,6 +362,9 @@ func SetAtStartup(assignment string) error {
 		return fmt.Errorf("%q follows from the other options of the server", s.name)
 	case !s.used && !strings.EqualFold(value, s.value):
 		return fmt.Errorf("GrafQLite does not use the setting %q", s.name)
+	}
+	if s.name == seedProvidersSetting && value == "" {
+		value = "[]" // no provider, and not the default ones
 	}
 	s.startup = value
 	return nil
