@@ -317,7 +317,8 @@ const maxTemporalYear = 999_999_999
 func (f temporalFields) date(selected *time.Time, complete bool) (time.Time, error) {
 	fail := func(err error) (time.Time, error) { return time.Time{}, err }
 	if selected == nil {
-		if !f.has("year") {
+		// A day of the year alone is one of the year 0, like in Neo4j.
+		if !f.has("year") && (complete || !f.has("ordinalDay")) {
 			return fail(missingField("year", "year must be specified"))
 		}
 		for _, pair := range [][]string{calendarFields, weekFields, quarterFields} {

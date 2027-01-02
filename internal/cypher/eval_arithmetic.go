@@ -270,6 +270,10 @@ func durationScale(a, b any, divide bool) (any, bool, error) {
 	if divide {
 		operator = "/"
 	}
+	// Like Neo4j, the nanoseconds count up from the second before.
+	if d.Nanos < 0 {
+		d.Seconds, d.Nanos = d.Seconds-1, d.Nanos+1e9
+	}
 	scaled, err := durationApproximate(operator, scale(d.Months), scale(d.Days), scale(d.Seconds), scale(d.Nanos))
 	return scaled, true, err
 }
