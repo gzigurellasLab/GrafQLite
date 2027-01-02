@@ -90,13 +90,22 @@ func (s *SingleFileStore) ReplicateWith(group string, propose func(command []byt
 	return nil
 }
 
-// ForgetReplication makes a file independent of its cluster.
+// ForgetReplication makes a file independent of its cluster, and of the database
+// that it was before.
 func (s *SingleFileStore) ForgetReplication() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.replication.marked {
+	if !s.replication.marked && s.metadata[logMetadata] == nil {
 		return nil
 	}
+	if s.log != nil {
+		s.log.close()
+		s.log = nil
+	}
+	if err := RemoveLog(s.path); err != nil {
+		return err
+	}
+	delete(s.metadata, logMetadata)
 	delete(s.metadata, versionMetadata)
 	delete(s.metadata, appliedMetadata)
 	delete(s.metadata, groupMetadata)
@@ -374,6 +383,9 @@ func (s *SingleFileStore) applyReplicated(index, base uint64, changes []change) 
 	}
 	next.Publish()
 	s.g = next
+	for _, c := range changes {
+		s.logLocked(c)
+	}
 	return foreign, nil, nil
 }
 
@@ -461,6 +473,7 @@ func (s *SingleFileStore) RestoreState(index uint64, state []byte) error {
 	s.g, s.lsn, s.metadata, s.changeBatches = next.graph, next.lsn, next.metadata, next.changeBatches
 	s.loadReplication()
 	s.replication.schema, s.replication.foreign = index, s.lsn
+	s.restartLogLocked()
 	s.mu.Unlock()
 	s.reportChange(Foreign{Metadata: true, State: true})
 	return nil

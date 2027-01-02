@@ -198,6 +198,7 @@ func (n *stagedFile) discard() {
 // replaceLocked makes a staged file the database. It is locked before it has
 // the name, so that no other process can open it.
 func (s *SingleFileStore) replaceLocked(next *stagedFile) error {
+	s.syncLogLocked()
 	if err := syscall.Flock(int(next.f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return fmt.Errorf("storage: lock single-file checkpoint: %w", err)
 	}

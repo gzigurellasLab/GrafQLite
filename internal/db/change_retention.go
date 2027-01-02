@@ -31,3 +31,10 @@ func (d *DB) obsoleteChanges(batches []storage.ChangeBatch) int {
 	}
 	return max(min(first, len(batches)-1), 0)
 }
+
+// obsoleteLog tells whether a file of the transaction log is obsolete, from what
+// the log has after it.
+func obsoleteLog(newer storage.LogAmount) bool {
+	keep := cypher.CurrentChangeRetention()
+	return newer.Transactions >= keep.Transactions || newer.Bytes >= keep.Bytes || newer.Age > keep.Age
+}

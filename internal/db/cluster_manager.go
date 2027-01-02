@@ -324,7 +324,9 @@ func (m *Manager) HideCopy(name string, database *DB) {
 }
 
 // RemoveCopy deletes the file of a closed copy.
-func (m *Manager) RemoveCopy(id string) error { return storage.RemoveFile(m.copyPath(id)) }
+func (m *Manager) RemoveCopy(id string) error {
+	return errors.Join(storage.RemoveFile(m.copyPath(id)), storage.RemoveLog(m.copyPath(id)))
+}
 
 // LeaveCatalogGroup makes the catalogs of a server independent of the group
 // that has replicated them. They keep the servers and databases. The manager

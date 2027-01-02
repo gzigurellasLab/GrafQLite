@@ -64,6 +64,19 @@ command that changed the file, and `cluster/applied` the number up to which its
 content was copied from another server. Only the cluster can change such a file.
 Versions before the flag refuse to open it.
 
+After the first online backup, the directory `<database>.log` has the transactions
+since then, so that later backups need only the new ones. Its file `id` has the
+LSN at which it began, and the value of the metadata `log/id`, or `cluster/group`
+in a cluster. Each other file is named after the LSN before its first transaction,
+and has records as the database has them, with the time in front of the payload.
+Metadata is there too, except that of the file itself: `cluster/…`, `log/…` and
+`cdc/removed`. The database does not
+depend on this directory. A start adds transactions that a crash has left out,
+and begins an empty log if the transactions are not those of the database. A
+checkpoint syncs the log first, removes the files that
+`db.tx_log.rotation.retention_policy` no longer keeps, and writes the LSN and the
+checksum of the last transaction as the metadata `log/last`.
+
 Checkpoint compaction writes to a uniquely created sibling staging file and
 renames it over the database only after the staged image is synced. It never
 deletes or reuses the predictable `<database>.tmp` path; that path may belong
